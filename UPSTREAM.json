@@ -1,0 +1,14 @@
+{
+	"project": "SkinAlpha",
+	"brand": "skin",
+	"pi": {
+		"repository": "https://github.com/earendil-works/pi",
+		"commit": "04a93bad8f1536dcffc62201441fd11eed5c397a",
+		"license": "MIT"
+	},
+	"names": {
+		"repository": "https://github.com/ByMykel/CSGO-API",
+		"commit": "376d8bd25eb465532a7c068208508be2e2266087",
+		"license": "MIT"
+	}
+}

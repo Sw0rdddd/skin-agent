@@ -1,0 +1,158 @@
+import { setTimeout as delay } from "node:timers/promises";
+import type { SkinSettings } from "./settings.ts";
+import { object, type Row } from "./types.ts";
+
+export class RateLimitError extends Error {}
+
+export class TurnBudget {
+	tools = 0;
+	requests = 0;
+	stopped = false;
+	reset(): void {
+		this.tools = 0;
+		this.requests = 0;
+		this.stopped = false;
+	}
+	tool(): void {
+		this.tools++;
+	}
+	request(): void {
+		if (this.stopped) throw new RateLimitError("Requests stopped after HTTP 429 for this turn.");
+		this.requests++;
+	}
+}
+
+export class OpenSkinClient {
+	readonly budget: TurnBudget;
+	private settings: SkinSettings;
+	private fetcher: typeof fetch;
+	private active = 0;
+	private nextStart = 0;
+	private retryAfterUntil = 0;
+	constructor(settings: SkinSettings, fetcher: typeof fetch = fetch) {
+		this.settings = settings;
+		this.fetcher = fetcher;
+		this.budget = new TurnBudget();
+	}
+	async request(route: string, parameters: Row = {}, signal?: AbortSignal, allowHealth503 = false): Promise<Row> {
+		if (
+			!/^\/(health|v1\/items|v1\/(prices(?:\/(?:batch|steam|buff|youpin|skinport|csfloat)(?:\/(?:phases|patterns|fade))?)?|history(?:\/batch)?|steam\/orderbook))$/.test(
+				route,
+			)
+		)
+			throw new Error("Unsupported OpenSkin route");
+		const isPost = route.includes("history") || route.endsWith("/batch");
+		return this.requestApi("OpenSkin", route, parameters, isPost, signal, allowHealth503);
+	}
+	async requestWeb(kind: "search" | "fetch", parameters: Row, apiKey: string, signal?: AbortSignal): Promise<Row> {
+		try {
+			return await this.requestApi("DeepSeek", `/v1/tools/${kind}`, parameters, true, signal, false, apiKey);
+		} catch (error) {
+			if (signal?.aborted || error instanceof RateLimitError) throw error;
+			const message = error instanceof Error ? error.message : "DeepSeek request failed";
+			throw new Error(message.replaceAll(apiKey, "[redacted]"));
+		}
+	}
+	private async requestApi(
+		provider: "OpenSkin" | "DeepSeek",
+		route: string,
+		parameters: Row,
+		isPost: boolean,
+		signal?: AbortSignal,
+		allowHealth503 = false,
+		apiKey?: string,
+	): Promise<Row> {
+		for (let attempt = 0; ; attempt++) {
+			signal?.throwIfAborted();
+			while (this.active >= this.settings.concurrency || Date.now() < this.nextStart)
+				await delay(10, undefined, { signal });
+			if (Date.now() < this.retryAfterUntil)
+				throw new RateLimitError(
+					`HTTP Retry-After cooldown is active until ${new Date(this.retryAfterUntil).toISOString()}`,
+				);
+			this.budget.request();
+			this.active++;
+			this.nextStart = Date.now() + this.settings.requestIntervalMs;
+			try {
+				const timeout = AbortSignal.timeout(this.settings.timeoutMs);
+				const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+				const url = new URL(
+					route,
+					provider === "OpenSkin" ? "https://api.openskin.dev" : "https://api.deepseek.com",
+				);
+				if (!isPost)
+					for (const [key, value] of Object.entries(parameters))
+						if (value !== undefined) url.searchParams.set(key, String(value));
+				const response = await this.fetcher(url, {
+					method: isPost ? "POST" : "GET",
+					redirect: "error",
+					signal: requestSignal,
+					headers: {
+						"User-Agent": "skin/0.1 (personal market queries)",
+						...(provider === "DeepSeek" ? { Authorization: `Bearer ${apiKey}` } : {}),
+						...(isPost ? { "Content-Type": "application/json" } : {}),
+					},
+					...(isPost ? { body: JSON.stringify(parameters) } : {}),
+				});
+				if (response.status === 429) {
+					this.budget.stopped = true;
+					const retryAfter = response.headers.get("retry-after");
+					if (retryAfter) {
+						const seconds = Number(retryAfter);
+						const until = Number.isFinite(seconds)
+							? Date.now() + Math.max(0, seconds) * 1000
+							: Date.parse(retryAfter);
+						if (Number.isFinite(until)) this.retryAfterUntil = until;
+					}
+					await response.body?.cancel();
+					throw new RateLimitError(
+						`${provider} rate limited; Retry-After: ${response.headers.get("retry-after") ?? "unspecified"}. Requests stopped for this turn.`,
+					);
+				}
+				const maxBytes = this.settings.maxResponseMiB * 1024 * 1024;
+				const reader = response.body?.getReader();
+				const chunks: Uint8Array[] = [];
+				let bytes = 0;
+				if (reader) {
+					try {
+						for (;;) {
+							const chunk = await reader.read();
+							if (chunk.done) break;
+							bytes += chunk.value.byteLength;
+							if (bytes > maxBytes) {
+								await reader.cancel();
+								throw new Error("Response exceeds memory processing limit; reduce the query range");
+							}
+							chunks.push(chunk.value);
+						}
+					} finally {
+						reader.releaseLock();
+					}
+				}
+				if (!response.ok && !(allowHealth503 && response.status === 503)) {
+					if (
+						(response.status >= 500 || (provider === "DeepSeek" && response.status === 408)) &&
+						attempt < this.settings.maxRetries
+					) {
+						await delay(300, undefined, { signal });
+						continue;
+					}
+					throw new Error(`${provider} HTTP ${response.status} (${route})`);
+				}
+				try {
+					return object(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+				} catch {
+					throw new Error(`${provider} returned invalid JSON`);
+				}
+			} catch (error) {
+				if (error instanceof TypeError && attempt < this.settings.maxRetries && !signal?.aborted) {
+					await delay(300, undefined, { signal });
+					continue;
+				}
+				throw error;
+			} finally {
+				this.active--;
+			}
+		}
+	}
+}

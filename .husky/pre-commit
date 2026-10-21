@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+node scripts/check-lockfile-commit.mjs
+npm run check
