@@ -24,3 +24,4 @@ jobs:
       - run: npm run test:scripts
       - run: npm run build:offline
       - run: npm run package:skin
+      - run: npm run test:package

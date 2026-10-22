@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { setupCli } from "../packages/coding-agent/dist/cli/setup.js";
-import { MarketService } from "../packages/coding-agent/dist/skin/market.js";
-import { loadSettings } from "../packages/coding-agent/dist/skin/settings.js";
+import { setupCli } from "../packages/skin-agent/dist/cli/setup.js";
+import { MarketService } from "../packages/skin-agent/dist/skin/market.js";
+import { loadSettings } from "../packages/skin-agent/dist/skin/settings.js";
 
 setupCli();
 const service = new MarketService(loadSettings());

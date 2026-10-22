@@ -1,5 +1,5 @@
 {
-	"project": "SkinAlpha",
+	"project": "skin-agent",
 	"brand": "skin",
 	"pi": {
 		"repository": "https://github.com/earendil-works/pi",

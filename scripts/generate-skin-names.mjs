@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const metadata = JSON.parse(readFileSync("UPSTREAM.json", "utf8"));
 const commit = metadata.names.commit;
-const output = "packages/coding-agent/resources";
+const output = "packages/skin-agent/resources";
 const categories = ["skins_not_grouped", "crates", "stickers", "agents", "music_kits", "patches", "graffiti", "keys", "collectibles", "tools", "keychains"];
 mkdirSync(output, { recursive: true });
 

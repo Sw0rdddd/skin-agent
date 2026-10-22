@@ -4,9 +4,9 @@ skin-agent is a private Counter-Strike market assistant derived from Pi Agent. T
 
 ## Project Layout
 
-- `packages/coding-agent/src/skin/`: business tools, prompts, market data, indicators, bounded cache, search and credentials.
-- `packages/coding-agent/src/core/` and `src/modes/`: native authentication, sessions, compaction and terminal infrastructure.
-- Seven retained workspaces provide runtime dependencies. Internal MCP/codemode dependencies do not authorize exposing these capabilities through the CLI.
+- `packages/skin-agent/src/skin/`: business tools, prompts, market data, indicators, bounded cache, search and credentials.
+- `packages/skin-agent/src/core/` and `src/modes/`: native authentication, sessions, compaction and terminal infrastructure.
+- Six retained workspaces provide runtime dependencies. Preserve standard Skills, MCP, extensions, prompt templates, themes and their configuration/trust controls; the code-execution sandbox is removed.
 - `docs/`: current Chinese documentation. `reference/`: historical text reports, not production scripts.
 - `scripts/`: maintained build, checks, names, profile migration and local packaging. Do not restore upstream npm publishing, issue bots or release automation.
 
@@ -16,8 +16,8 @@ skin-agent is a private Counter-Strike market assistant derived from Pi Agent. T
 - Use UTF-8 and prefer PowerShell on Windows. Search with `rg`.
 - Read affected files and dependencies before broad edits or cleanup. Preserve unrelated changes and functioning native infrastructure.
 - Validate resolved absolute paths before recursive deletion or moving. Do not traverse reparse points.
-- Prefer focused, simple code. Avoid `any`, dynamic imports and unnecessary compatibility aliases. Resolve coding-agent resources through `src/config.ts`; use configurable keybindings.
-- Keep registry dependencies pinned exactly. Review lock changes and lifecycle scripts; normally install with `--ignore-scripts`. Regenerate the coding-agent install lock when package metadata changes.
+- Prefer focused, simple code. Avoid `any`, dynamic imports and unnecessary compatibility aliases. Resolve skin-agent resources through `src/config.ts`; use configurable keybindings.
+- Keep registry dependencies pinned exactly. Review lock changes and lifecycle scripts; normally install with `--ignore-scripts`. Regenerate the skin-agent install lock when package metadata changes.
 - Do not hand-edit generated model catalogs. Use the maintained hydration/generation commands.
 
 ## Product and Data
@@ -27,7 +27,7 @@ skin-agent is a private Counter-Strike market assistant derived from Pi Agent. T
 - Prefer verified Chinese names for display and exact English market keys for queries. Do not invent identities or silently resolve ambiguous versions.
 - Keep platforms, currencies, source/fetch times and UTC history buckets distinct. Do not invent observations or use today's FX rate to reconstruct historical CNY.
 - Full market datasets remain in bounded process memory. Native sessions may retain necessary summaries and limited evidence. Do not add raw-data logs or a market database.
-- Preserve multi-provider models, streaming, cancellation, sessions and compaction. Do not expose arbitrary shell/code/file tools or external extensions through the CLI.
+- Preserve multi-provider models, streaming, cancellation, sessions and compaction. Do not restore built-in shell/code/file editing tools or the code-execution sandbox. User-configured extensions and MCP servers retain their declared capabilities.
 - Keep secrets out of output, tests and commits. Use fake credentials in tests. Profile migrations must preserve credentials and sessions and must not overwrite newer data.
 
 ## Validation
@@ -44,4 +44,5 @@ skin-agent is a private Counter-Strike market assistant derived from Pi Agent. T
 - Never use destructive resets, `git clean -fd`, stash, force-push, or overwrite unrelated branches/remotes. Preserve upstream provenance.
 - Publish repositories privately unless explicitly instructed otherwise. Verify visibility before and after pushing. A GitHub upload does not authorize npm publication.
 - Exclude dependencies, generated builds, artifacts, profiles, environment files and secrets. Review staged files and lock changes before publishing.
+- Keep root `docs/` and `reference/` local. Maintained configuration guides under `packages/skin-agent/docs/` are part of the source and distribution.
 - Use concise English commit messages and retain validation hooks. Use `PI_ALLOW_LOCKFILE_CHANGE=1` only for reviewed, authorized lock changes.

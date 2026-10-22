@@ -109,7 +109,7 @@ Esc 中断；Ctrl+C 清空输入，连续按可退出。工具结果默认折叠
 
 配置、密钥、模型与会话位于 `~/.skin/agent/`，不读取原 Pi 配置。安装时会从旧 `~/.cs/agent/` 复制迁移到新目录，原目录保留；已有新目录不会被旧目录覆盖。旧行情配置和联网凭证标识会在目标目录迁移。
 
-可用 `SKIN_CODING_AGENT_DIR`、`SKIN_CODING_AGENT_SESSION_DIR` 覆盖配置或会话位置。行情设置文件为 `skin.json`，例如：
+可用 `SKIN_AGENT_DIR`、`SKIN_AGENT_SESSION_DIR` 覆盖配置或会话位置。行情设置文件为 `skin.json`，例如：
 
 ```json
 {
@@ -128,6 +128,17 @@ Esc 中断；Ctrl+C 清空输入，连续按可退出。工具结果默认折叠
 
 完整行情只在内存缓存，按占用淘汰，不溢写磁盘；报价最多复用 5 分钟，历史最多 30 分钟。原生会话仍会保存对话、必要工具摘要、持仓参数和有限来源片段。退出后缓存消失，恢复会话需要明细时按原参数重查。仓库排除个人配置、环境文件、会话、构建目录和安装包。
 
+## Skills、MCP 与扩展
+
+保留常规 Agent 配置：`~/.skin/agent/skills/`、`extensions/`、`prompts/`，以及 `mcp.json`。可信项目也可使用 `.skin/` 下的配置。
+
+- `skin --skill <路径>` 临时加载技能；用 `load_skill` 读取已配置技能及其目录内的文本资料，支持 `/skill:名称` 显式调用。
+- `/mcp` 管理服务；默认用 `tool_search` 按需发现工具，也可配置 `exposure: "direct"`。保留 stdio、HTTP、OAuth 和资源读取。
+- `skin config` 管理包资源；保留 `skin install`、`skin remove`、`skin list`、`--extension`、`--prompt-template` 和 `/reload`。
+- 项目配置沿用信任机制；内置业务工具不阻止用户配置的 MCP 或扩展工具。
+
+详细示例见 [Agent 配置文档](packages/skin-agent/docs/index.md)。移除内置编程工具不会限制用户主动安装的第三方服务能力。
+
 ## 工具和源码
 
 16 个业务工具：
@@ -137,7 +148,7 @@ Esc 中断；Ctrl+C 清空输入，连续按可退出。工具结果默认折叠
 - 分析与展示：`analyze_market_data`、`compare_items`、`analyze_portfolio`、`get_data_details`、`get_source_status`、`render_result`。
 - 网页证据：`search`、`fetch`。
 
-业务代码和系统提示词位于 `packages/coding-agent/src/skin/`，其中 `prompt.ts` 管领域原则，`tools.ts` 管工具描述，`fees.ts` 管费用参考，`portfolio.ts` 管组合计算。七个工作区保留运行时基础依赖，CLI 不向模型暴露任意 shell、代码执行、文件读写或外部扩展。
+业务代码和系统提示词位于 `packages/skin-agent/src/skin/`，其中 `prompt.ts` 管领域原则，`tools.ts` 管工具描述，`fees.ts` 管费用参考，`portfolio.ts` 管组合计算。六个工作区保留运行时基础依赖。内置 shell、文件读写、编辑、目录搜索工具与代码沙箱已删除；保留 Skills、MCP、扩展和提示词模板配置。用户配置的第三方工具按其声明提供能力。
 
 ```powershell
 npm run check
@@ -145,8 +156,9 @@ npm run test:skin
 npm run test:scripts
 npm run build:offline
 npm run package:skin
+npm run test:package
 ```
 
-业务测试使用模拟模型和注入 HTTP 数据，不调用真实付费 API。项目整理及组合功能共验证 59 项业务/集成测试、20 项脚本测试。离线测试不能替代真实供应商的模型行为和网页可读性验收。
+业务测试使用模拟模型和注入 HTTP 数据，不调用真实付费 API。现有验证包括 64 项业务与配置测试、69 项 MCP/工具发现测试、20 项脚本测试。`test:package` 在隔离目录验证安装包的扩展、技能、模板与本地 MCP 加载，并确认 RPC 不能执行 shell。离线测试不能替代真实供应商的模型行为和网页可读性验收。
 
 `npm run names:update` 更新静态名称资源，`npm run smoke:online` 低频核对公开行情接口；两者需要联网。不要为普通代码检查运行所有工作区测试，部分上游测试会在检测到凭证时访问真实 API。

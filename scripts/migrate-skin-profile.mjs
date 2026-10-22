@@ -43,7 +43,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	try {
 		const result = migrateSkinProfile(
 			join(homedir(), ".cs", "agent"),
-			process.env.SKIN_CODING_AGENT_DIR || join(homedir(), ".skin", "agent"),
+			process.env.SKIN_AGENT_DIR || join(homedir(), ".skin", "agent"),
 		);
 		console.log(result.copied || result.updated ? "skin profile migration complete; original profile preserved." : "skin profile ready.");
 	} catch {

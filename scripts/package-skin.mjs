@@ -3,17 +3,17 @@ import { join } from "node:path";
 
 const target = ".artifacts/skin";
 mkdirSync(target, { recursive: true });
-const source = JSON.parse(readFileSync("packages/coding-agent/package.json", "utf8"));
+const source = JSON.parse(readFileSync("packages/skin-agent/package.json", "utf8"));
 const manifest = {
 	name: "@skinalpha/skin", version: "0.1.0", description: "Chinese CS2 item market terminal agent based on Pi", type: "module",
 	bin: { skin: "dist/bundle/cli.js" }, piConfig: { name: "skin", configDir: ".skin" },
 	engines: source.engines, license: "MIT",
 	dependencies: { "@silvia-odwyer/photon-node": source.dependencies["@silvia-odwyer/photon-node"], jiti: source.dependencies.jiti },
-	files: ["dist", "resources", "LICENSE", "THIRD-PARTY-LICENSES.txt", "UPSTREAM.json", "README.md"],
+	files: ["dist", "resources", "docs", "LICENSE", "THIRD-PARTY-LICENSES.txt", "UPSTREAM.json", "README.md"],
 };
 writeFileSync(join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 // Remove obsolete generated chunks so repeated packaging does not retain old implementations.
-const sourceChunks = new Set(readdirSync("packages/coding-agent/dist/bundle/chunks"));
+const sourceChunks = new Set(readdirSync("packages/skin-agent/dist/bundle/chunks"));
 const targetChunks = join(target, "dist", "bundle", "chunks");
 if (existsSync(targetChunks)) {
 	for (const entry of readdirSync(targetChunks, { withFileTypes: true })) {
@@ -21,17 +21,19 @@ if (existsSync(targetChunks)) {
 	}
 }
 for (const directory of ["bundle", "modes/interactive/theme", "modes/interactive/assets"]) {
-	cpSync(join("packages/coding-agent/dist", directory), join(target, "dist", directory), { recursive: true });
+	cpSync(join("packages/skin-agent/dist", directory), join(target, "dist", directory), { recursive: true });
 }
 for (const arch of ["x64", "arm64"]) {
 	const nativeHelper = join(target, "dist", "bundle", "native", "win32", "prebuilds", `win32-${arch}`, "win32-platform.node");
 	if (!existsSync(nativeHelper)) throw new Error(`Missing Windows clipboard helper: ${nativeHelper}. Run npm run build:offline.`);
 }
-cpSync("packages/coding-agent/resources", join(target, "resources"), { recursive: true });
+cpSync("packages/skin-agent/resources", join(target, "resources"), { recursive: true });
+cpSync("packages/skin-agent/docs", join(target, "docs"), { recursive: true });
+writeFileSync(join(target, "docs", "index.md"), readFileSync("packages/skin-agent/docs/index.md", "utf8").replace("../../../README.md", "../README.md"), "utf8");
 for (const file of ["LICENSE", "UPSTREAM.json"]) cpSync(file, join(target, file));
-cpSync("README.md", join(target, "README.md"));
+writeFileSync(join(target, "README.md"), readFileSync("README.md", "utf8").replaceAll("](packages/skin-agent/docs/", "](docs/"), "utf8");
 const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
-const notices = ["skin includes Pi (MIT); see LICENSE and UPSTREAM.json.", readFileSync("packages/coding-agent/resources/CSGO-API-LICENSE.txt", "utf8")];
+const notices = ["skin includes Pi (MIT); see LICENSE and UPSTREAM.json.", readFileSync("packages/skin-agent/resources/CSGO-API-LICENSE.txt", "utf8")];
 for (const [path, pkg] of Object.entries(lock.packages)) {
 	if (!path.includes("node_modules/") || pkg.dev || pkg.link || !existsSync(path)) continue;
 	const licenseFiles = readdirSync(path).filter((name) => /^(?:license|licence|notice|copying)(?:\.[\w-]+)?$/i.test(name));
