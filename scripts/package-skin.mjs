@@ -1,5 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
 const target = ".artifacts/skin";
 mkdirSync(target, { recursive: true });
@@ -26,6 +26,26 @@ for (const directory of ["bundle", "modes/interactive/theme", "modes/interactive
 for (const arch of ["x64", "arm64"]) {
 	const nativeHelper = join(target, "dist", "bundle", "native", "win32", "prebuilds", `win32-${arch}`, "win32-platform.node");
 	if (!existsSync(nativeHelper)) throw new Error(`Missing Windows clipboard helper: ${nativeHelper}. Run npm run build:offline.`);
+}
+// Mirror built-in skills so removed skills cannot survive repeated local packaging.
+const packagedSkills = resolve(target, "resources", "skills");
+const packageRoot = resolve(target);
+function removePackagedSkill(path) {
+	const absolute = resolve(path);
+	if (!absolute.startsWith(`${packagedSkills}${sep}`) || lstatSync(absolute).isSymbolicLink()) throw new Error("Unsafe packaged skill path");
+	if (lstatSync(absolute).isDirectory()) {
+		for (const child of readdirSync(absolute)) removePackagedSkill(join(absolute, child));
+		rmdirSync(absolute);
+	} else unlinkSync(absolute);
+}
+if (existsSync(packagedSkills)) {
+	for (const path of [packageRoot, join(packageRoot, "resources"), packagedSkills]) {
+		if (lstatSync(path).isSymbolicLink()) throw new Error("Packaged resources cannot be symbolic links");
+	}
+	const retainedSkills = new Set(readdirSync("packages/skin-agent/resources/skills").filter(name => existsSync(join("packages/skin-agent/resources/skills", name, "SKILL.md"))));
+	for (const entry of readdirSync(packagedSkills)) {
+		if (!retainedSkills.has(entry)) removePackagedSkill(join(packagedSkills, entry));
+	}
 }
 cpSync("packages/skin-agent/resources", join(target, "resources"), { recursive: true });
 cpSync("packages/skin-agent/docs", join(target, "docs"), { recursive: true });

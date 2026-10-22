@@ -15,6 +15,10 @@ Build an evidence-based account of what changed, on which market, over which per
 
 ## Select evidence efficiently
 
+Let the user's question determine which items to investigate. For a budget, category or event question, use targeted identity/catalog or web searches to identify relevant candidates before requesting their market evidence. Do not enumerate the whole market, expand every category or prefetch a broad dataset. A general market overview does not require per-item checks across the universe. Preserve uncertainty rather than silently widening the research scope.
+
+New queries obtain API evidence directly. Use result references only to inspect or recompute the original observations, preserving their times. Request new evidence when the question needs current data; if retrieval fails, report that failure rather than reuse old prices as a fresh answer.
+
 - Use get_current_quotes for current prices; get_price_history for historical questions; get_market_overview when both are needed. Request only relevant markets and periods. Reuse valid evidence and already-returned indicators rather than repeating calls.
 - History defaults to configured complete UTC days ending yesterday. Daily observations describe daily buckets, not independently verified closing prices or OHLC candles. Hourly or 10-minute data may help locate an intraday move when coverage permits.
 - For ordinary multi-item comparisons use compare_items. Compare by platform, currency, interval and common covered window. Individual full-period changes do not provide a fair common-window comparison.
@@ -45,7 +49,15 @@ Possible dimensions include price direction and persistence, volatility, drawdow
 
 Non-Steam historical volume semantics are unconfirmed. Steam volume_24h is rolling volume and cannot be summed as independent bucket trades. Listings and order quantities are not executed turnover. Steam depth does not measure domestic liquidity, and neither snapshot depth nor upstream metrics guarantee execution. Do not use these fields to assert accumulation, distribution, money flows or price-volume confirmation without a verified definition.
 
-When an external explanation could change the conclusion, load event-research and investigate specific plausible catalysts and competing explanations. News is unnecessary for a simple quote or arithmetic question. For a buy/hold/sell decision load trade-decision; for a holdings snapshot load portfolio-analysis. Do not turn an observed trend into an unsupported forecast.
+When an external explanation could change the conclusion, load event-research and investigate specific plausible catalysts and competing explanations. News is unnecessary for a simple quote or arithmetic question. For a buy/hold/sell decision load trade-decision; for a holdings snapshot load portfolio-analysis. Use item-selection for requirement-led candidate choices and variant-evaluation for a detailed premium assessment. Do not turn an observed trend into an unsupported forecast.
+
+## Investigate an unusual move
+
+First establish the observation: which complete identity, platform, currency and timestamps changed, and whether the comparison uses a valid baseline. Check stale or future source times, missing buckets, crossed quotes, changed version coverage and a widening spread before interpreting a jump as a market move. One new ask beside an unchanged old bid does not establish broad repricing.
+
+Inspect a bounded history slice when it could distinguish a discontinuity from a sustained change. Use finer intervals only if supported and relevant; do not manufacture candles or fill gaps. Check the same item on another platform, or a directly relevant comparable item, when that would test a material alternative explanation. Keep currencies and settlement differences explicit; do not expand the check into a sector-wide scan.
+
+If the observations are sound, assess persistence, shared movement and a plausible catalyst with event-research as needed. Separate a confirmed price change, a likely data/quotation anomaly and an unresolved discrepancy. An anomaly does not establish manipulation, insider trading, accumulation or distribution. If history is unavailable, a current snapshot can describe present quotes but cannot prove when the change began or what caused it.
 
 ## Communicate the result
 

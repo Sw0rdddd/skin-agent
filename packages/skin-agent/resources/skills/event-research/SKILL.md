@@ -9,6 +9,8 @@ Answer what happened and what the available evidence establishes. For market exp
 
 ## Frame the investigation
 
+Use the user's question to select entities and relevant item candidates. An update or tournament question does not authorize enumerating the entire item catalog. Follow verified, specific links to affected items when a market implication matters, then request only the relevant market evidence.
+
 Identify the entity, claim, date range and actual user question. Distinguish a request for the latest confirmed facts from a historical explanation, a player comparison, or an investment hypothesis. Use the runtime date, not recalled news, to interpret "today" or "recently". Respect the user's historical cutoff and distinguish information available then from hindsight.
 
 If the item or variant changes the claim, resolve its identity first. A weapon family, collection, phase, sticker version and individual seed can have different exposure to the same event. An esports question need not resolve a market item.
@@ -26,6 +28,8 @@ Choose relevant directions from the following; do not check every category by de
 | Competing explanations | Did comparable items or the broader relevant segment also move? Was the price move already underway? | Shared market moves, liquidity/spread changes, stale quotes, currency mismatch or concurrent events may explain the apparent reaction. |
 
 ## Search and verify
+
+For rumors, disputed claims, drop/sale changes, discontinuation or scarcity arguments, read [references/supply-and-rumors.md](references/supply-and-rumors.md) using load_skill with name event-research and file references/supply-and-rumors.md. It adds claim-specific checks without requiring an exhaustive investigation for every news question.
 
 1. Start with the exact entity, topic and relevant dates. Combine English market keys or official player/team names with useful local-language terms when they improve discovery. Search supports site:, after: and before:; keep each query within its 128-character limit. Date operators help discovery but do not prove the event's date.
 2. Use the source directory below to choose a likely original source. It is a starting map, not a whitelist. Refine queries using discovered article titles or identifiers rather than repeatedly issuing the same broad search.

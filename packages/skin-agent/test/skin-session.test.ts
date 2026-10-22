@@ -253,9 +253,9 @@ describe("skin native agent and session integration", () => {
 		expect(widgets.join("\n")).not.toMatch(/Completed|Tools \d|Requests \d/);
 		expect(widgetVisible).toBe(false);
 		created.setResponses(responses());
-		await created.session.prompt("Explain the same evidence again without refreshing.");
-		expect(marketService.client.budget.requests).toBe(0);
-		expect(JSON.stringify(getToolResult(created, "get_market_overview"))).toContain('"cached":true');
+		await created.session.prompt("Query the same item again using the API.");
+		expect(marketService.client.budget.requests).toBe(2);
+		expect(JSON.stringify(getToolResult(created, "get_market_overview"))).toContain('"cached":false');
 	});
 	it("preserves usable overview modules when history fails", async () => {
 		const base = service();

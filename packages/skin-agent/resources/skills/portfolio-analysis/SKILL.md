@@ -9,12 +9,16 @@ Analyze the user's actual supplied holdings and constraints. A snapshot is not a
 
 ## Establish valid inputs
 
+For user-requested Steam holdings, use get_steam_inventory by SteamID64, numeric profile URL or exact saved account alias. manage_steam_accounts can list names; persistent save/remove/replace requires an explicit user request. Each inventory call returns one live page, not a complete account snapshot, and Steam's reported total can include invisible assets. Do not automatically fetch every page or value every asset. Attribute quantities to the observed page, retain missing descriptions and possible cross-page changes, and distinguish a saved label from verified account ownership. Inventory supplies no acquisition costs: never use zero, current price or an assumed entry price to satisfy analyze_portfolio. Ask for actual costs when required, or provide the supported inventory/selected-quote description without claiming PnL or a complete portfolio valuation.
+
 - Collect verified complete ordinary item identities, quantities, all-in unit acquisition costs, cost currencies and valuation markets. Reuse supplied information. Ask for missing fields needed by analyze_portfolio; never invent holdings, costs or currencies.
 - unitCost is per-unit acquisition cost, including acquisition fees when known. Distinguish it from a lot's total purchase cost. Different lots may remain separate inputs; the tool aggregates cost bases by quantity and item/market.
 - Confirm ambiguity that would change the holding. Phase/seed-specific premiums or exits are not supported by the ordinary-item portfolio tool; do not silently use the base item. Identify that limitation and obtain separate variant evidence where useful.
 - Cash, outside liabilities, desired liquidity and intended horizon are user facts, not inferred positions. Keep uninvested cash separate from item valuation; Steam wallet funds are not cash.
 
 ## Use the portfolio tool
+
+Keep market requests tied to the user's supplied positions and any explicitly requested alternatives. New queries retrieve API evidence directly; earlier in-memory observations can support explanation or recalculation but are not fresh valuations. Do not broaden a portfolio question into a market-wide opportunity search.
 
 Use analyze_portfolio for aggregate cost basis, bid valuation, gross and estimated selling-fee-adjusted unrealized PnL, and historical portfolio drawdown. compare_items compares items but does not aggregate a user's quantities or costs.
 
@@ -44,6 +48,16 @@ Select dimensions supported by the holdings and question:
 - Forward-looking thesis and downside scenarios, the user's cash needs, horizon and tolerance. Historical losses and drawdown alone do not determine the appropriate allocation.
 
 Where useful, identify which exposure drives the decision and discuss hold, reduce, diversify, stage exits or retain cash under stated conditions. Distinguish an illustrative allocation from a calculated optimum. Do not invent a universal maximum weight, risk score, forecast probability or obligatory rebalance rule. If discussing individual entry/exit judgments, load trade-decision.
+
+## Review a cash need or concentrated holding
+
+Reuse the user's stated cash target, deadline, quantities and platform restrictions. Separate proceeds needed outside Steam from wallet value. If the deadline or target materially changes the choices and is missing, ask rather than assume a forced sale. Unknown settlement or withdrawal rules require current verification with event-research when material.
+
+Within each comparable group, identify which positions dominate known value or cost and whether they share a verified catalyst or exit constraint. Missing valuations prevent a complete value-based ranking; known cost weights may still describe acquisition concentration with that basis stated. Do not convert a theme into a numeric correlation or assume different names guarantee diversification.
+
+Discuss possible sale order using the cash requirement, known proceeds, evidence quality, user priorities and concentration reduction. The largest winner, loser or position is not automatically first to sell. A suggested order is conditional judgment, not a computed optimal liquidation schedule. Bid valuation does not establish that a whole position can fill at that bid; unknown capacity and slippage remain unresolved.
+
+If illustrating a partial sale, use actual supplied quantities and supported same-currency prices/fees; label the assumed execution and retained quantities. Do not claim analyze_portfolio models market impact, settlement timing or a historical rebalance strategy. Load trade-decision for the relevant position's exit/thesis review and item-selection only when the user actually asks for replacement candidates.
 
 ## Communicate useful conclusions
 

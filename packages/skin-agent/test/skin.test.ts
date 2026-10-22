@@ -89,7 +89,7 @@ describe("skin identity and configuration", () => {
 		expect(parseSettings({ maxToolsPerTurn: 12, maxRequestsPerTurn: 96 })).toEqual(parseSettings({}));
 		expect(() => parseSettings({ cacheMiB: -1 })).toThrow();
 		expect(() => parseSettings({ secret: "value" })).toThrow();
-		expect(() => parseSettings({ quoteTtlSeconds: 301 })).toThrow();
+		expect(() => parseSettings({ evidenceTtlSeconds: 3601 })).toThrow();
 		expect(normalizeMarkets(["悠悠", "有品", "youyou", "BUFF"], [])).toEqual(["youpin", "buff"]);
 	});
 	it("registers exactly the business protocol with English descriptions", () => {
@@ -420,7 +420,7 @@ describe("skin memory and HTTP boundaries", () => {
 		await client.request("/health");
 		expect(fetcher).toHaveBeenCalledTimes(4);
 	});
-	it("shares one market result reference and lets refresh bypass only completed cache", async () => {
+	it("shares only in-flight market requests and fetches again after completion", async () => {
 		const fetcher = vi.fn<typeof fetch>(async () => json({ prices: {} }));
 		const config = settings();
 		const service = new MarketService(config, new OpenSkinClient(config, fetcher), names());
@@ -430,12 +430,14 @@ describe("skin memory and HTTP boundaries", () => {
 		expect(first[0].ref).toBe(first[1].ref);
 		expect(first[0].cached).toBe(false);
 		expect(service.cache.size).toBe(1);
-		expect(await run()).toMatchObject({ ref: first[0].ref, cached: true });
+		const next = await run();
+		expect(next.cached).toBe(false);
+		expect(next.ref).not.toBe(first[0].ref);
 		const refreshed = await Promise.all([run(true), run(true)]);
 		expect(refreshed[0].ref).toBe(refreshed[1].ref);
 		expect(refreshed[0].ref).not.toBe(first[0].ref);
 		expect(service.cache.get(refreshed[0].ref)).toBeDefined();
-		expect(fetcher).toHaveBeenCalledTimes(2);
+		expect(fetcher).toHaveBeenCalledTimes(3);
 	});
 	it("cancels a market waiter independently and aborts HTTP only when all waiters leave", async () => {
 		const started = Promise.withResolvers<void>();
@@ -541,7 +543,7 @@ describe("skin memory and HTTP boundaries", () => {
 			to: "2026-10-20",
 			interval: "daily",
 		});
-		expect(fetcher).toHaveBeenCalledTimes(1);
+		expect(fetcher).toHaveBeenCalledTimes(2);
 	});
 	it("keeps partial channel failures and rejects unsupported variant histories", async () => {
 		const config = settings();

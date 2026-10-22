@@ -1,28 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "../config.ts";
-import { DEFAULT_SCAN_CONFIG, type ScanConfig, scanConfig } from "./screening-metrics.ts";
 import { MARKETS, type Market, object } from "./types.ts";
 
 export interface SkinSettings {
-	dataDiskMiB: number;
-	dataCacheMiB: number;
-	bulkResponseMiB: number;
-	bulkTimeoutMs: number;
-	scanQuoteSource: "catalog_batches" | "full_snapshot";
-	scanCacheMiB: number;
-	scanDiskMiB: number;
-	scanConcurrency: number;
-	scanProcessMemoryMiB: number;
-	scanSnapshotTtlSeconds: number;
-	scanStepTimeoutMs: number;
-	scanBatchSize: number;
-	scanDefaults: ScanConfig;
+	processMemoryMiB: number;
+	quoteBatchSize: number;
 	defaultMarkets: Market[];
 	historyDays: number;
 	cacheMiB: number;
-	quoteTtlSeconds: number;
-	historyTtlSeconds: number;
+	evidenceTtlSeconds: number;
 	concurrency: number;
 	requestIntervalMs: number;
 	timeoutMs: number;
@@ -37,24 +24,12 @@ export interface SkinSettings {
 }
 
 export const DEFAULTS: SkinSettings = {
-	dataDiskMiB: 2048,
-	dataCacheMiB: 64,
-	bulkResponseMiB: 96,
-	bulkTimeoutMs: 90000,
-	scanQuoteSource: "catalog_batches",
-	scanCacheMiB: 64,
-	scanDiskMiB: 256,
-	scanConcurrency: 3,
-	scanProcessMemoryMiB: 768,
-	scanSnapshotTtlSeconds: 900,
-	scanStepTimeoutMs: 120000,
-	scanBatchSize: 500,
-	scanDefaults: DEFAULT_SCAN_CONFIG,
+	processMemoryMiB: 768,
+	quoteBatchSize: 20,
 	defaultMarkets: ["buff", "youpin", "steam"],
 	historyDays: 90,
 	cacheMiB: 256,
-	quoteTtlSeconds: 300,
-	historyTtlSeconds: 1800,
+	evidenceTtlSeconds: 1800,
 	concurrency: 5,
 	requestIntervalMs: 250,
 	timeoutMs: 30_000,
@@ -74,24 +49,13 @@ export function parseSettings(input: unknown): SkinSettings {
 		...DEFAULTS,
 		defaultMarkets: [...DEFAULTS.defaultMarkets],
 		staleMinutes: { ...DEFAULTS.staleMinutes },
-		scanDefaults: scanConfig(),
 	};
 	const ranges: Record<string, [number, number]> = {
-		dataDiskMiB: [1, 16384],
-		dataCacheMiB: [1, 1024],
-		bulkResponseMiB: [1, 256],
-		bulkTimeoutMs: [100, 600000],
-		scanCacheMiB: [1, 1024],
-		scanDiskMiB: [1, 2048],
-		scanConcurrency: [1, 10],
-		scanProcessMemoryMiB: [64, 8192],
-		scanSnapshotTtlSeconds: [1, 3600],
-		scanStepTimeoutMs: [100, 600000],
-		scanBatchSize: [1, 500],
+		processMemoryMiB: [64, 8192],
+		quoteBatchSize: [1, 500],
 		historyDays: [1, 3650],
 		cacheMiB: [1, 4096],
-		quoteTtlSeconds: [0, 300],
-		historyTtlSeconds: [0, 1800],
+		evidenceTtlSeconds: [1, 3600],
 		concurrency: [1, 10],
 		requestIntervalMs: [0, 60_000],
 		timeoutMs: [100, 120_000],
@@ -104,17 +68,31 @@ export function parseSettings(input: unknown): SkinSettings {
 		webContentChars: [1000, 50000],
 	};
 	for (const [key, value] of Object.entries(source)) {
-		// Retired limits in existing profiles no longer restrict queries.
-		if (key === "maxToolsPerTurn" || key === "maxRequestsPerTurn") continue;
-		if (key === "scanQuoteSource") {
-			if (value !== "catalog_batches" && value !== "full_snapshot") throw new Error("Invalid scanQuoteSource");
-			result.scanQuoteSource = value;
-		} else if (key === "scanDefaults") {
-			const config = object(value);
-			if (Object.keys(config).some((field) => !["windows", "filters", "weights"].includes(field)))
-				throw new Error("Unknown scanDefaults field");
-			result.scanDefaults = scanConfig(config);
-		} else if (key === "defaultMarkets") {
+		// Known retired fields are ignored without restoring their behavior.
+		if (
+			[
+				"maxToolsPerTurn",
+				"maxRequestsPerTurn",
+				"dataDiskMiB",
+				"dataCacheMiB",
+				"bulkResponseMiB",
+				"bulkTimeoutMs",
+				"quoteTtlSeconds",
+				"historyTtlSeconds",
+				"scanQuoteSource",
+				"scanCacheMiB",
+				"scanDiskMiB",
+				"scanConcurrency",
+				"scanProcessMemoryMiB",
+				"scanSnapshotTtlSeconds",
+				"scanStepTimeoutMs",
+				"scanBatchSize",
+				"scanQuoteBatchSize",
+				"scanDefaults",
+			].includes(key)
+		)
+			continue;
+		if (key === "defaultMarkets") {
 			if (!Array.isArray(value) || value.length === 0 || value.some((market) => !MARKETS.includes(market)))
 				throw new Error("defaultMarkets must be a nonempty market array");
 			result.defaultMarkets = [...new Set(value)] as Market[];

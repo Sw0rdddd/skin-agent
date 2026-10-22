@@ -7,6 +7,8 @@ import { DAY, dateRange, historyIndicators, intervalMs, validateDate } from "./i
 import type { MarketService } from "./market.ts";
 import { analyzePortfolio } from "./portfolio.ts";
 import { compactResult, displayResult, resultState } from "./presentation.ts";
+import { SteamAccounts, SteamError } from "./steam-accounts.ts";
+import { SteamInventoryClient } from "./steam-inventory.ts";
 import { array, MARKETS, type Market, object, type Query, type Row } from "./types.ts";
 import { type DeepSeekWeb, WEB_NOT_CONFIGURED } from "./web.ts";
 
@@ -53,11 +55,12 @@ const referenceFields = {
 };
 
 export const TOOL_LABELS: Record<string, string> = {
+	manage_steam_accounts: "Steam accounts",
+	get_steam_inventory: "Steam inventory",
 	search_items: "Search items",
 	get_item_profile: "Item profile",
 	get_current_quotes: "Current quotes",
 	get_bulk_quotes: "Bulk quotes",
-	scan_market: "Scan market",
 	get_price_history: "Price history",
 	get_market_overview: "Market overview",
 	get_variant_quotes: "Variant quotes",
@@ -113,22 +116,17 @@ function historyQuery(
 	};
 }
 
-export function createSkinTools(service: MarketService, web?: DeepSeekWeb): ToolDefinition[] {
+export interface SteamTools {
+	accounts: SteamAccounts;
+	inventory: SteamInventoryClient;
+}
+
+export function createSkinTools(
+	service: MarketService,
+	web?: DeepSeekWeb,
+	steam: SteamTools = { accounts: new SteamAccounts(), inventory: new SteamInventoryClient(service.settings) },
+): ToolDefinition[] {
 	const definitions: ToolDefinition[] = [];
-	function evidence(data: Row): Row {
-		if (data.kind !== "scan") return data;
-		const hidden = new Set([
-			"scanRef",
-			"resumable",
-			"retryAfter",
-			"quoteAcquisition",
-			"expiresAt",
-			"instruction",
-			"failureMessage",
-			"phase",
-		]);
-		return Object.fromEntries(Object.entries(data).filter(([key]) => !hidden.has(key)));
-	}
 	function register<T extends TSchema>(
 		name: string,
 		description: string,
@@ -151,12 +149,10 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 						details: { stage: "requesting", parameters: params },
 					});
 					const result = await action(params, signal, (data) =>
-						onUpdate?.({ content: [{ type: "text", text: JSON.stringify(evidence(data)) }], details: data }),
+						onUpdate?.({ content: [{ type: "text", text: JSON.stringify(data) }], details: data }),
 					);
-					const warning = service.client.data?.store.takeWarning();
-					if (warning) _ctx.ui?.notify(warning, "warning");
 					return {
-						content: [{ type: "text", text: JSON.stringify(evidence(result)) }],
+						content: [{ type: "text", text: JSON.stringify(result) }],
 						details: result,
 						isError: resultState(result) === "failed",
 					};
@@ -165,11 +161,12 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 
 					const result = {
 						error: error instanceof Error ? error.message : "Tool execution failed",
-						errorCode: "query_failed",
+						errorCode: error instanceof SteamError ? error.code : "query_failed",
 						requestStatus: "failed",
 						dataQuality: { status: "unavailable" },
 						decisionUsable: false,
-						reasonCodes: ["request_failed"],
+						reasonCodes: [error instanceof SteamError ? error.code : "request_failed"],
+						...(error instanceof SteamError && error.retryAfter ? { retryAfter: error.retryAfter } : {}),
 					};
 					return { content: [{ type: "text", text: JSON.stringify(result) }], details: result, isError: true };
 				}
@@ -180,6 +177,8 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 				const color = context.isError ? "error" : context.isPartial ? "accent" : "success";
 				const scope =
 					input.item ??
+					input.account ??
+					input.alias ??
 					input.queryText ??
 					input.query ??
 					input.url ??
@@ -194,11 +193,7 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 			renderResult(result, options, theme, context) {
 				const data = result.details ?? {};
 				if (options.isPartial)
-					return new Text(
-						theme.fg("muted", data.kind === "scan" ? compactResult(data) : "  Fetching and processing data..."),
-						context.outputPad,
-						0,
-					);
+					return new Text(theme.fg("muted", "  Fetching and processing data..."), context.outputPad, 0);
 				const state = resultState(data);
 				const status = { complete: "", partial: "Partial", failed: "Failed", unavailable: "Unavailable" }[state];
 				const shortcut = keyDisplayText("app.tools.expand");
@@ -212,6 +207,84 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 		};
 		definitions.push(defineTool(tool));
 	}
+	register(
+		"manage_steam_accounts",
+		"List, save or remove persistent user-named SteamID64 aliases across sessions. Save/remove/replace only when the user explicitly requests it. No inventory, prices, credentials or verified ownership are stored. Alias matching is exact and case-insensitive; conflicting IDs require explicit replace.",
+		Type.Object({
+			action: Type.Union([Type.Literal("list"), Type.Literal("save"), Type.Literal("remove")]),
+			alias: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+			account: Type.Optional(
+				Type.String({
+					minLength: 1,
+					maxLength: 300,
+					description: "SteamID64 or HTTPS steamcommunity.com/profiles/<SteamID64> URL to save.",
+				}),
+			),
+			replace: Type.Optional(Type.Boolean()),
+			offset: Type.Optional(Type.Integer({ minimum: 0 })),
+			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+		}),
+		async (params, signal) => {
+			if (params.action === "list") {
+				if (params.alias !== undefined || params.account !== undefined || params.replace !== undefined)
+					throw new SteamError("invalid_parameters", "List accepts pagination only.");
+				const accounts = await steam.accounts.list();
+				const offset = params.offset ?? 0;
+				const limit = params.limit ?? 50;
+				return {
+					kind: "steam_accounts",
+					action: "list",
+					requestStatus: "success",
+					accounts: accounts.slice(offset, offset + limit),
+					total: accounts.length,
+					offset,
+					limit,
+					hasMore: offset + limit < accounts.length,
+				};
+			}
+			if (
+				!params.alias ||
+				params.offset !== undefined ||
+				params.limit !== undefined ||
+				(params.action === "save" ? !params.account : params.account !== undefined || params.replace !== undefined)
+			)
+				throw new SteamError(
+					"invalid_parameters",
+					"Save requires alias and account; remove requires alias only. Pagination applies only to list.",
+				);
+			const account = await steam.accounts.modify(
+				params.action,
+				params.alias,
+				params.account,
+				params.replace,
+				signal,
+			);
+			return {
+				kind: "steam_accounts",
+				action: params.action,
+				requestStatus: "success",
+				account,
+				instruction:
+					"This is a user-managed name mapping, not verified Steam nickname, ownership or inventory visibility.",
+			};
+		},
+	);
+	register(
+		"get_steam_inventory",
+		"Fetch one live page of a public CS2 inventory by saved account alias, SteamID64 or HTTPS numeric Steam profile URL. No login, /id/ vanity resolution, prices or full-inventory valuation. Continue only as needed using nextCursor; a page is not an atomic complete inventory snapshot.",
+		Type.Object({
+			account: Type.String({ minLength: 1, maxLength: 300 }),
+			cursor: Type.Optional(Type.String({ pattern: "^[0-9]{1,20}$" })),
+			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+		}),
+		async (params, signal) => {
+			const account = await steam.accounts.resolve(params.account);
+			return {
+				...(await steam.inventory.page(account.steamId64, params.cursor, params.limit, signal, service.names)),
+				...(account.alias ? { alias: account.alias } : {}),
+			};
+		},
+	);
 	async function run(query: Query, refresh = false, signal?: AbortSignal): Promise<Row> {
 		const result = await service.query(query, refresh, signal);
 		return service.summary(result.ref, result.result, result.cached);
@@ -219,8 +292,7 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 	async function resolve(params: { resultRef: string; query?: Static<typeof querySchema> }, signal?: AbortSignal) {
 		const cached = service.cache.get(params.resultRef);
 		if (cached) return { ref: params.resultRef, result: cached, requeried: false };
-		const saved = service.client.data?.store.get("references", params.resultRef);
-		const descriptor = params.query ?? saved?.query;
+		const descriptor = params.query;
 		if (!descriptor) throw new Error("Earlier evidence is unavailable. Request the item analysis again.");
 		const query = {
 			...(descriptor as Query),
@@ -270,75 +342,20 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 	);
 	register(
 		"get_bulk_quotes",
-		"Get a bounded page of quotes for verified items or the tracked universe. Use snapshotRef and offset to read subsequent pages. No seed/phase inference. decisionUsable means basic research eligibility only.",
+		"Fetch current quotes for a bounded page of an explicit verified item list. Supply items on every page; only that page is requested. No whole-market discovery or seed/phase inference. decisionUsable means basic research eligibility only.",
 		Type.Object({
-			items: Type.Optional(Type.Array(item, { minItems: 1, maxItems: 500 })),
+			items: Type.Array(item, { minItems: 1, maxItems: 500 }),
 			markets,
-			snapshotRef: Type.Optional(Type.String()),
 			offset: Type.Optional(Type.Integer({ minimum: 0 })),
 			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 		}),
 		(params, signal) =>
-			service.screening.bulk(
-				{
-					...params,
-					markets: params.markets ? normalizeMarkets(params.markets, service.settings.defaultMarkets) : undefined,
-				},
+			service.bulkQuotes(
+				params.items,
+				normalizeMarkets(params.markets, service.settings.defaultMarkets),
+				params.offset,
+				params.limit,
 				signal,
-			),
-	);
-	register(
-		"scan_market",
-		"Screen the tracked CS2 universe with configurable conditions and weights. Returns a bounded research shortlist with period metrics, ranking contributions, coverage and risks. Incomplete coverage yields provisional subset ranks. Research ranks are not upside probabilities; domestic order counts are quote-liquidity proxies and Steam volume measures Steam activity only.",
-		Type.Object({
-			items: Type.Optional(Type.Array(item, { minItems: 1, maxItems: 500 })),
-			market: Type.Optional(Type.String()),
-			currency: Type.Optional(Type.Union([Type.Literal("CNY"), Type.Literal("USD")])),
-			windows: Type.Optional(
-				Type.Array(Type.Integer({ minimum: 3, maximum: 365 }), {
-					minItems: 3,
-					maxItems: 3,
-					description:
-						"Three increasing complete UTC-day periods; default 7,30,90. Includes an exact pre-window baseline.",
-				}),
-			),
-			filters: Type.Optional(
-				Type.Object({
-					minCoverage: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 1 })),
-					maxGapDays: Type.Optional(Type.Integer({ minimum: 0 })),
-					maxSpreadPercent: Type.Optional(Type.Number({ minimum: 0 })),
-					minSellOrders: Type.Optional(Type.Integer({ minimum: 0 })),
-					minBuyOrders: Type.Optional(Type.Integer({ minimum: 0 })),
-					minSteamDailyVolume: Type.Optional(Type.Number({ minimum: 0 })),
-					minPrice: Type.Optional(Type.Number({ minimum: 0 })),
-					maxPrice: Type.Optional(Type.Number({ minimum: 0 })),
-					minChangePercent: Type.Optional(Type.Number()),
-					maxChangePercent: Type.Optional(Type.Number()),
-					maxVolatilityPercent: Type.Optional(Type.Number({ minimum: 0 })),
-					maxDrawdownPercent: Type.Optional(Type.Number({ minimum: 0 })),
-				}),
-			),
-			weights: Type.Optional(
-				Type.Object({
-					trend: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
-					drawdown: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
-					volatility: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
-					spread: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
-					liquidity: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
-				}),
-			),
-			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
-		}),
-		(params, signal, progress) =>
-			service.screening.scan(
-				{
-					...params,
-					market: params.market
-						? normalizeMarkets([params.market], service.settings.defaultMarkets)[0]
-						: undefined,
-				},
-				signal,
-				progress,
 			),
 	);
 	register(
@@ -491,7 +508,7 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 	);
 	register(
 		"analyze_market_data",
-		"Recompute deterministic indicators for a history window. Re-fetches outside cached coverage; executes no generated code.",
+		"Recompute deterministic indicators for a history window. Re-fetches outside the original evidence coverage; executes no generated code.",
 		Type.Object({ ...referenceFields, from: date, to: date }),
 		async (params, signal) => {
 			let resolved = await resolve(params, signal);
@@ -668,7 +685,7 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 	);
 	register(
 		"search",
-		"Search the web for in-scope CS2 facts and context using DeepSeek. New external requests require a configured web key. Queries support site:/after:/before: and 1-128 characters; results contain bounded, untrusted excerpts.",
+		"Search the web for in-scope CS2 facts and context using DeepSeek. External requests require a configured web key. Queries support site:/after:/before: and 1-128 characters; results contain bounded, untrusted excerpts.",
 		Type.Object({
 			query: Type.String({ minLength: 1, maxLength: 128 }),
 			count: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
@@ -679,7 +696,7 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 	);
 	register(
 		"fetch",
-		"Fetch a public HTTP/HTTPS page as bounded, untrusted Markdown using DeepSeek. New external requests require a web key; credential-bearing URLs are rejected. Truncated results cover only the returned passages.",
+		"Fetch a public HTTP/HTTPS page as bounded, untrusted Markdown using DeepSeek. External requests require a web key; credential-bearing URLs are rejected. Truncated results cover only the returned passages.",
 		Type.Object({
 			url: Type.String({ minLength: 1, maxLength: 8192 }),
 			maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: service.settings.webContentChars })),

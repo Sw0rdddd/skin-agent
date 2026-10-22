@@ -120,10 +120,11 @@ describe("configured skills", () => {
 		const skills = loader.getSkills().skills;
 		expect(skills.map((skill) => skill.name).sort()).toEqual([
 			"event-research",
+			"item-selection",
 			"market-analysis",
-			"opportunity-screening",
 			"portfolio-analysis",
 			"trade-decision",
+			"variant-evaluation",
 		]);
 		expect(skills.every((skill) => skill.sourceInfo.source === "builtin")).toBe(true);
 		const prompt = buildSystemPrompt({ cwd: root, skills });
@@ -135,12 +136,22 @@ describe("configured skills", () => {
 		const tool = createLoadSkillTool(() => loader.getSkills().skills);
 		const run = (name: string, file?: string) =>
 			tool.execute("builtin-test", { name, file }, undefined, undefined, {} as ExtensionToolContext);
-		expect(await run("event-research")).toMatchObject({
-			content: [{ text: readFileSync(join(getBuiltinSkillsDir(), "event-research", "SKILL.md"), "utf8") }],
-		});
-		expect(await run("trade-decision", "references/fees.md")).toMatchObject({
-			content: [{ text: readFileSync(join(getBuiltinSkillsDir(), "trade-decision", "references/fees.md"), "utf8") }],
-		});
+		for (const skill of skills) {
+			expect(await run(skill.name)).toMatchObject({
+				content: [{ text: readFileSync(skill.filePath, "utf8") }],
+			});
+		}
+		for (const [name, file] of [
+			["item-selection", "references/comparison-modes.md"],
+			["variant-evaluation", "references/evidence-boundaries.md"],
+			["event-research", "references/supply-and-rumors.md"],
+			["trade-decision", "references/entry-exit-review.md"],
+			["trade-decision", "references/fees.md"],
+		]) {
+			const text = readFileSync(join(getBuiltinSkillsDir(), name, file), "utf8");
+			expect(prompt).not.toContain(text.trim());
+			expect(await run(name, file)).toMatchObject({ content: [{ text }] });
+		}
 	});
 
 	it("applies existing skill exclusions, user overrides and reload to builtins", async () => {
@@ -245,6 +256,13 @@ it("uses the native skill loader in a session before a business tool and preserv
 				message.role === "user" && JSON.stringify(message.content).includes("Reference websites and their roles"),
 		),
 	).toBe(true);
+	for (const name of ["item-selection", "variant-evaluation"]) {
+		harness.setResponses([fauxAssistantMessage("Reviewed the supplied instructions.")]);
+		await harness.session.prompt(`/skill:${name} Compare only the supplied candidates.`);
+		const lastUser = harness.session.messages.filter((message) => message.role === "user").at(-1);
+		const body = readFileSync(join(getBuiltinSkillsDir(), name, "SKILL.md"), "utf8");
+		expect(JSON.stringify(lastUser?.content)).toContain(body.split("\n").find((line) => line.startsWith("# ")));
+	}
 });
 
 it("keeps normal extension tools callable alongside skin without registering coding tools", async () => {

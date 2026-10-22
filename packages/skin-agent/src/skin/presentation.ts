@@ -28,8 +28,7 @@ function units(data: Row): Row[] {
 
 export function resultState(data: Row): "complete" | "partial" | "failed" | "unavailable" {
 	if (data.error || data.requestStatus === "failed") return "failed";
-	if (data.kind === "scan")
-		return data.status === "completed" ? "complete" : data.status === "failed" ? "failed" : "partial";
+	if (data.kind === "steam_inventory" && (data.hasMore || data.coverage !== "all_visible_assets")) return "partial";
 	if (data.kind === "bulk_quotes" && data.decisionUsable === false) return "partial";
 	if (data.kind === "portfolio")
 		return array(data.groups).some((group) => object(group).status === "partial") ? "partial" : "complete";
@@ -50,14 +49,16 @@ export function resultState(data: Row): "complete" | "partial" | "failed" | "una
 }
 
 export function compactResult(data: Row): string {
+	if (data.kind === "steam_inventory")
+		return `${data.returnedCount} assets on this page | Steam reported ${data.reportedCount ?? "unknown"} | ${data.hasMore ? "More pages available" : data.coverage === "all_visible_assets" ? "All visible assets returned" : "Page evidence only"}`;
+	if (data.kind === "steam_accounts")
+		return data.action === "list"
+			? `${array(data.accounts).length} saved accounts on this page | ${data.total} total`
+			: `Account alias ${data.action === "save" ? "saved" : "removed"}: ${object(data.account).alias}`;
 	if (data.mode === "online")
 		return `Catalog results: ${array(data.onlineCandidates).length} | Page ${data.onlinePage ?? 1}`;
-	if (data.kind === "scan" && data.phase === "quotes")
-		return `Scan running | ${data.quotedItems}/${data.universeCount} quote items | ${data.scanRef}\nCollecting the declared scope; no ranking yet`;
-	if (data.kind === "scan")
-		return `Scan ${data.status} | ${data.completedItems}/${data.plannedItems} history items | ${data.candidateCount ?? 0} candidates | ${data.scanRef}\n${data.rankingFinal ? "Final ranking for the declared scope" : data.status === "failed" || data.status === "expired" ? "No final ranking available" : "Provisional subset; not a final market ranking"}${array(data.reasonCodes).length ? `\nReason: ${array(data.reasonCodes).join(", ")}${data.failureMessage ? ` — ${data.failureMessage}` : ""}` : ""}`;
 	if (data.kind === "bulk_quotes")
-		return `${data.total} items in snapshot | ${array(data.items).length} shown | ${data.snapshotRef}`;
+		return `${data.total} specified items | ${array(data.items).length} requested on this page`;
 	if (data.kind === "portfolio")
 		return `${array(data.groups).length} currency/settlement groups · quantity-weighted bid valuation · ${resultState(data)}\nFixed-holdings USD history; withdrawal and fill uncertainty excluded.`;
 	if (data.error) return "Service or parameter error. See the assistant's explanation.";
@@ -113,8 +114,10 @@ export function compactResult(data: Row): string {
 }
 
 export function displayResult(data: Row): string {
-	if (data.kind === "scan" || data.kind === "bulk_quotes")
-		return `${compactResult(data)}\n${JSON.stringify(data, null, 2)}`;
+	if (data.kind === "steam_accounts") return `${compactResult(data)}\n${JSON.stringify(data, null, 2)}`;
+	if (data.kind === "steam_inventory")
+		return `${compactResult(data)}\nAccount: ${data.alias ?? data.steamId64} | SteamID64: ${data.steamId64}\nFetched: ${displayTime(data.fetchedAt)}\n${JSON.stringify({ assets: data.assets, nextCursor: data.nextCursor, dataQuality: data.dataQuality, reasonCodes: data.reasonCodes }, null, 2)}\nInventory permissions do not guarantee execution. No costs or prices supplied.`;
+	if (data.kind === "bulk_quotes") return `${compactResult(data)}\n${JSON.stringify(data, null, 2)}`;
 	if (data.kind === "portfolio") {
 		return array(data.groups)
 			.map(object)
@@ -141,7 +144,6 @@ export function displayResult(data: Row): string {
 	const identity = object(data.identity);
 	if (identity.marketHashName) lines.push(`Item: ${identity.nameZh ?? identity.marketHashName}`);
 	if (data.fetchedAt) lines.push(`Fetched at: ${displayTime(data.fetchedAt)}`);
-	if (data.cached) lines.push("Using process cache; upstream source times are listed per market.");
 	if (data.results)
 		for (const result of array(data.results).map(object)) {
 			lines.push(`${result.title}\n${result.url}\n${result.snippet ?? ""}`);

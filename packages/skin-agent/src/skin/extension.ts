@@ -1,22 +1,27 @@
-import { dirname } from "node:path";
 import { Text } from "@earendil-works/pi-tui";
 import { APP_NAME, VERSION } from "../config.ts";
 import type { ExtensionContext, ExtensionFactory } from "../core/extensions/types.ts";
 import { DeepSeekCredentials, registerDeepSeekCommands } from "./deepseek-auth.ts";
 import { MarketService } from "./market.ts";
 import { SKIN_SYSTEM_PROMPT } from "./prompt.ts";
+import type { SkinSettings } from "./settings.ts";
 import { loadSettings } from "./settings.ts";
-import { createSkinTools, TOOL_LABELS } from "./tools.ts";
+import { createSkinTools, type SteamTools, TOOL_LABELS } from "./tools.ts";
 import { DeepSeekWeb } from "./web.ts";
 
 export function createSkinExtension(
 	serviceFactory = () => new MarketService(loadSettings()),
 	credentialsFactory = () => new DeepSeekCredentials(),
+	steamFactory?: (settings: SkinSettings) => SteamTools,
 ): ExtensionFactory {
 	return (pi) => {
 		const service = serviceFactory();
 		const credentials = credentialsFactory();
-		const tools = createSkinTools(service, new DeepSeekWeb(service.client, service.settings, credentials));
+		const tools = createSkinTools(
+			service,
+			new DeepSeekWeb(service.client, service.settings, credentials),
+			steamFactory?.(service.settings),
+		);
 		registerDeepSeekCommands(pi, credentials);
 		const allowedTools = new Set(tools.map((tool) => tool.name));
 		const active = new Map<string, string>();
@@ -29,7 +34,7 @@ export function createSkinExtension(
 			const searchConfigured = Boolean(await credentials.getApiKey());
 			const now = new Date();
 			event.systemPromptOptions.customPrompt = SKIN_SYSTEM_PROMPT;
-			event.systemPromptOptions.sections.runtime = `Current UTC time: ${now.toISOString()}\nCurrent Beijing time: ${now.toLocaleString("en-GB", { timeZone: "Asia/Shanghai", hour12: false })} (Asia/Shanghai)\nSearch capability: ${searchConfigured ? "configured (DeepSeek search/fetch)" : "unavailable for new external requests (configure with /deepseek-api); evidence tools remain available"}\nDefault markets: ${service.settings.defaultMarkets.join(", ")}\nDefault history: ${service.settings.historyDays} complete UTC days ending yesterday`;
+			event.systemPromptOptions.sections.runtime = `Current UTC time: ${now.toISOString()}\nCurrent Beijing time: ${now.toLocaleString("en-GB", { timeZone: "Asia/Shanghai", hour12: false })} (Asia/Shanghai)\nSearch capability: ${searchConfigured ? "configured (DeepSeek search/fetch)" : "unavailable (configure with /deepseek-api)"}\nDefault markets: ${service.settings.defaultMarkets.join(", ")}\nDefault history: ${service.settings.historyDays} complete UTC days ending yesterday`;
 		});
 		pi.on("agent_start", (_event, ctx) => {
 			active.clear();
@@ -39,13 +44,18 @@ export function createSkinExtension(
 		pi.on("tool_execution_start", (event, ctx) => {
 			if (!allowedTools.has(event.toolName)) return;
 			active.set(event.toolCallId, TOOL_LABELS[event.toolName]);
-			const stage = ["search_items", "get_item_profile"].includes(event.toolName)
-				? "Resolving identity"
-				: ["analyze_market_data", "get_data_details"].includes(event.toolName)
-					? "Checking evidence"
-					: ["search", "fetch"].includes(event.toolName)
-						? "Checking web sources"
-						: "Fetching market data";
+			const stage =
+				event.toolName === "manage_steam_accounts"
+					? "Managing account aliases"
+					: event.toolName === "get_steam_inventory"
+						? "Fetching public inventory"
+						: ["search_items", "get_item_profile"].includes(event.toolName)
+							? "Resolving identity"
+							: ["analyze_market_data", "get_data_details"].includes(event.toolName)
+								? "Checking evidence"
+								: ["search", "fetch"].includes(event.toolName)
+									? "Checking web sources"
+									: "Fetching market data";
 			ctx.ui.setWorkingMessage(`${stage}: ${TOOL_LABELS[event.toolName]}...`);
 			showProgress(ctx, `${stage} · ${[...active.values()].join(", ")}`);
 		});
@@ -65,11 +75,6 @@ export function createSkinExtension(
 		});
 		pi.on("session_start", async (_event, ctx) => {
 			service.resetSession();
-			const sessionFile = ctx.sessionManager.getSessionFile();
-			service.screening.configureSession(
-				sessionFile ? dirname(sessionFile) : ctx.sessionManager.getSessionDir(),
-				ctx.sessionManager.getSessionId(),
-			);
 			ctx.ui.setStatus(
 				"skin",
 				`On-demand market data · Search ${(await credentials.getApiKey()) ? "configured" : "not configured"}`,
@@ -91,7 +96,7 @@ export function createSkinExtension(
 			description: "Show market-query settings and configuration path",
 			handler: async (_args, ctx) => {
 				ctx.ui.notify(
-					`Local data ${service.settings.dataDiskMiB} MiB · Hot data ${service.settings.dataCacheMiB} MiB · Concurrency ${service.settings.concurrency}. Edit ~/.skin/agent/skin.json and use /reload.`,
+					`Direct API queries · Evidence memory ${service.settings.cacheMiB} MiB · Concurrency ${service.settings.concurrency}. Edit ~/.skin/agent/skin.json and use /reload.`,
 					"info",
 				);
 			},

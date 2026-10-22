@@ -19,7 +19,7 @@
 		"build": "npm run hydrate:model-data && npm run build:offline",
 		"build:offline": "npm run build --workspace packages/telemetry && npm run build --workspace packages/tui && npm run build --workspace packages/mcp && npm run build:offline --workspace packages/ai && npm run build --workspace packages/agent && npm run build --workspace packages/skin-agent && node scripts/skin-assets.mjs",
 		"start": "node bin/skin.mjs",
-		"test:skin": "node node_modules/vitest/dist/cli.js --run --config packages/skin-agent/vitest.config.ts packages/skin-agent/test/skin.test.ts packages/skin-agent/test/skin-session.test.ts packages/skin-agent/test/skin-web.test.ts packages/skin-agent/test/skin-portfolio.test.ts packages/skin-agent/test/skin-agent-config.test.ts packages/skin-agent/test/skin-screening.test.ts packages/skin-agent/test/skin-data.test.ts",
+		"test:skin": "node node_modules/vitest/dist/cli.js --run --config packages/skin-agent/vitest.config.ts packages/skin-agent/test/skin.test.ts packages/skin-agent/test/skin-session.test.ts packages/skin-agent/test/skin-web.test.ts packages/skin-agent/test/skin-portfolio.test.ts packages/skin-agent/test/skin-agent-config.test.ts packages/skin-agent/test/skin-data.test.ts packages/skin-agent/test/skin-steam.test.ts",
 		"names:update": "node scripts/generate-skin-names.mjs",
 		"smoke:online": "node scripts/skin-online-smoke.mjs",
 		"build:native:darwin": "npm --prefix packages/tui run build:native:darwin",

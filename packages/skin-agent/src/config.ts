@@ -563,11 +563,6 @@ export function getAgentDir(): string {
 	return join(homedir(), CONFIG_DIR_NAME, "agent");
 }
 
-/** Persistent public market observations, separate from credentials and native sessions. */
-export function getMarketDataDir(): string {
-	return join(getAgentDir(), "market-data");
-}
-
 /** Get path to user's custom themes directory */
 export function getCustomThemesDir(): string {
 	return join(getAgentDir(), "themes");
@@ -581,6 +576,11 @@ export function getModelsPath(): string {
 /** Get path to auth.json */
 export function getAuthPath(): string {
 	return join(getAgentDir(), "auth.json");
+}
+
+/** User-managed account aliases; never inventory or credential storage. */
+export function getSteamAccountsPath(): string {
+	return join(getAgentDir(), "steam-accounts.json");
 }
 
 /** Get path to settings.json */

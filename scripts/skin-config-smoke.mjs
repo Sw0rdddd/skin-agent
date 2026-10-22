@@ -69,7 +69,8 @@ try {
   assert.ok(commands.data.commands.some(command=>command.name==='mcp'));
   assert.ok(commands.data.commands.some(command=>command.source==='skill'));
   assert.ok(commands.data.commands.some(command=>command.source==='prompt'));
-  const shippedSkills=['market-analysis','event-research','trade-decision','portfolio-analysis','opportunity-screening'];
+  assert.ok(!commands.data.commands.some(command=>command.name==='skill:opportunity-screening'));
+  const shippedSkills=['market-analysis','event-research','trade-decision','portfolio-analysis','item-selection','variant-evaluation'];
   for(const name of shippedSkills){
     const skill=commands.data.commands.find(command=>command.name===`skill:${name}`);
     assert.ok(skill,`Missing packaged skill: ${name}`);
@@ -78,11 +79,17 @@ try {
     assert.ok(readFileSync(skill.sourceInfo.path,'utf8').startsWith('---\n'));
   }
   assert.ok(readFileSync(resolve('.artifacts/skin/resources/skills/trade-decision/references/fees.md'),'utf8').includes('2026-10-21'));
+  for(const [name,file] of [
+    ['item-selection','comparison-modes.md'],
+    ['variant-evaluation','evidence-boundaries.md'],
+    ['event-research','supply-and-rumors.md'],
+    ['trade-decision','entry-exit-review.md'],
+  ])assert.ok(readFileSync(resolve('.artifacts/skin/resources/skills',name,'references',file),'utf8').trim().length>0);
   const inspected=await request('inspect','prompt',{message:'/fixture-inspect'});
   assert.equal(inspected.success,true);
   const data=JSON.parse(readFileSync(evidence,'utf8'));
-  for(const name of ['load_skill','analyze_portfolio','configured_note','mcp__fixture__market_evidence'])assert.ok(data.tools.includes(name),name);
-  for(const name of ['read','write','edit','bash','powershell','codemode'])assert.ok(!data.tools.includes(name),name);
+  for(const name of ['load_skill','analyze_portfolio','manage_steam_accounts','get_steam_inventory','configured_note','mcp__fixture__market_evidence'])assert.ok(data.tools.includes(name),name);
+  for(const name of ['read','write','edit','bash','powershell','codemode','scan_market'])assert.ok(!data.tools.includes(name),name);
   assert.equal(data.codingFactory,false);
   assert.equal(data.compatibleImports,true);
   const shell=await request('shell','bash',{command:`echo forbidden > "${marker}"`});

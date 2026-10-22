@@ -1,9 +1,6 @@
 import { Decimal } from "decimal.js";
-import { getMarketDataDir } from "../config.ts";
 import { MarketCache } from "./cache.ts";
 import { OpenSkinClient, RateLimitError } from "./client.ts";
-import { DataHarness } from "./data-harness.ts";
-import { DataStore } from "./data-store.ts";
 import { InFlightRequests, requestKey } from "./in-flight.ts";
 import { DAY, dateRange, historyIndicators, validateDate } from "./indicators.ts";
 import { aggregateQuality, channelQuality, sourceAge } from "./quality.ts";
@@ -15,7 +12,6 @@ import { normalizeQuote, pick } from "./quotes.ts";
 export { normalizeQuote } from "./quotes.ts";
 
 import { NameIndex } from "./names.ts";
-import { ScreeningService } from "./screening.ts";
 import type { SkinSettings } from "./settings.ts";
 import {
 	array,
@@ -32,7 +28,6 @@ import {
 type QueryResult = { ref: string; result: MarketResult; cached: boolean };
 
 export class MarketService {
-	readonly screening: ScreeningService;
 	private inFlight = new InFlightRequests<QueryResult>();
 	readonly client: OpenSkinClient;
 	readonly cache: MarketCache;
@@ -41,21 +36,72 @@ export class MarketService {
 	private previousQuotes = new Map<string, { sourceTime: string; orders: number }>();
 	constructor(settings: SkinSettings, client?: OpenSkinClient, names = new NameIndex()) {
 		this.settings = settings;
-		this.client =
-			client ??
-			new OpenSkinClient(settings, fetch, new DataHarness(new DataStore(getMarketDataDir(), settings), settings));
+		this.client = client ?? new OpenSkinClient(settings);
 		this.names = names;
 		this.cache = new MarketCache(settings.cacheMiB * 1024 * 1024);
-		this.screening = new ScreeningService(this.client, settings, names);
 	}
 	resetSession(): void {
-		this.screening.clear();
 		this.cache.clear();
 		this.previousQuotes.clear();
 		this.client.budget.reset();
-		this.client.data?.clearMemory();
 	}
-	async query(input: Query, refresh = false, signal?: AbortSignal): Promise<QueryResult> {
+	async bulkQuotes(items: string[], markets: Market[], offset = 0, limit = 20, signal?: AbortSignal): Promise<Row> {
+		if (
+			!Array.isArray(items) ||
+			!items.length ||
+			items.length > 500 ||
+			items.some((item) => typeof item !== "string" || !item.trim() || item.length > 300)
+		)
+			throw new Error("An explicit list of 1-500 complete item names is required");
+		if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
+			throw new Error("Invalid quote pagination");
+		const names = [...new Set(items)];
+		const selected = names.slice(offset, offset + limit);
+		const identities = await Promise.all(selected.map((item) => this.names.confirm(item, this.client, signal)));
+		const results: { item: string; nameZh?: string; channels: ReturnType<typeof channelQuality>[] }[] = [];
+		for (let start = 0; start < selected.length; start += this.settings.quoteBatchSize) {
+			const batch = selected.slice(start, start + this.settings.quoteBatchSize);
+			let response: Row;
+			try {
+				response = await this.client.request("/v1/prices/batch", { items: batch }, signal);
+				if (!response.data || typeof response.data !== "object" || Array.isArray(response.data))
+					throw new Error("Invalid quote batch response");
+			} catch (error) {
+				for (const item of batch)
+					results.push({
+						item,
+						channels: markets.map((market) =>
+							channelQuality(this.failure(market, new Date().toISOString(), error, signal), this.settings),
+						),
+					});
+				continue;
+			}
+			const fetchedAt = new Date().toISOString();
+			for (const item of batch) {
+				const raw = object(object(response.data)[item]);
+				results.push({
+					item,
+					nameZh: identities.find((identity) => identity.marketHashName === item)?.nameZh,
+					channels: markets.map((market) =>
+						channelQuality(normalizeQuote(market, object(raw[market]), fetchedAt, this.settings), this.settings),
+					),
+				});
+			}
+		}
+		return {
+			kind: "bulk_quotes",
+			...aggregateQuality(results.flatMap((result) => result.channels)),
+			scope: "items",
+			total: names.length,
+			offset,
+			limit,
+			items: results,
+			hasMore: offset + selected.length < names.length,
+			instruction:
+				"Only the specified page was requested. Source times and platforms remain independent. Research eligibility is not investment value or guaranteed execution.",
+		};
+	}
+	async query(input: Query, _refresh = false, signal?: AbortSignal): Promise<QueryResult> {
 		signal?.throwIfAborted();
 		const query: Query = { ...input };
 		if (["quotes", "history", "variants"].includes(query.kind))
@@ -71,10 +117,7 @@ export class MarketService {
 			if (query.pattern || query.paintSeed !== undefined)
 				throw new Error("Variant history has not been verified; base-item history cannot represent this variant");
 		}
-		if (!refresh && !this.client.data) {
-			const cached = this.cache.find(query);
-			if (cached) return { ref: cached.ref, result: cached.value, cached: true };
-		}
+
 		return this.inFlight.run(requestKey(query), (sharedSignal) => this.fetchQuery(query, sharedSignal), signal);
 	}
 	private async fetchQuery(query: Query, signal: AbortSignal): Promise<QueryResult> {
@@ -90,15 +133,12 @@ export class MarketService {
 			result.data = await this.client.request("/health", {}, signal, true);
 			if (typeof result.data.__fetchedAt === "string") result.fetchedAt = result.data.__fetchedAt;
 		} else if (query.kind === "profile") {
-			const local = await this.client.data?.profile(query.item!);
-			const response = local
-				? { data: [local] }
-				: await this.client.request("/v1/items", { search: query.item, page: 1, limit: 50 }, signal);
+			const response = await this.client.request("/v1/items", { search: query.item, page: 1, limit: 50 }, signal);
 			const item = array(response.data)
 				.map(object)
 				.find((item) => item.name === query.item);
 			if (!item) throw new Error("Verified item is no longer present in the current online catalog");
-			const originalFetch = local?.__fetchedAt ?? response.__fetchedAt;
+			const originalFetch = response.__fetchedAt;
 			if (typeof originalFetch === "string") result.fetchedAt = originalFetch;
 			result.data = pick(item, [
 				"name",
@@ -121,7 +161,7 @@ export class MarketService {
 		} else if (query.kind === "quotes") {
 			if (query.pattern || query.paintSeed !== undefined)
 				throw new Error("Use get_variant_quotes to verify phase or seed-specific prices");
-			const raw = await this.client.request("/v1/prices", { item: query.item }, signal, false, query.markets);
+			const raw = await this.client.request("/v1/prices", { item: query.item }, signal, false);
 			for (const market of query.markets!) {
 				const channel = normalizeQuote(
 					market,
@@ -204,14 +244,7 @@ export class MarketService {
 		signal.throwIfAborted();
 		const evidenceTimes = result.channels.map((channel) => Date.parse(channel.fetchedAt)).filter(Number.isFinite);
 		if (evidenceTimes.length) result.fetchedAt = new Date(Math.max(...evidenceTimes)).toISOString();
-		const ttl = ["history"].includes(query.kind) ? this.settings.historyTtlSeconds : this.settings.quoteTtlSeconds;
-		const ref = this.cache.put(result, ttl * 1000);
-		await this.client.data?.store.put(
-			"references",
-			ref,
-			{ query: result.query, expiresAt: Date.now() + 86400000 },
-			signal,
-		);
+		const ref = this.cache.put(result, this.settings.evidenceTtlSeconds * 1000);
 		return { ref, result, cached: false };
 	}
 	private failure(market: Market, fetchedAt: string, error: unknown, signal?: AbortSignal): Channel {
@@ -367,7 +400,7 @@ export class MarketService {
 			identity: result.identity,
 			fetchedAt: result.fetchedAt,
 			cached,
-			cacheScope: "process_memory_only",
+			evidenceScope: "session_memory_only",
 			data: result.data,
 			channels: channels.map((channel) => ({
 				...channel,
