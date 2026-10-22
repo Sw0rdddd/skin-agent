@@ -69,6 +69,15 @@ try {
   assert.ok(commands.data.commands.some(command=>command.name==='mcp'));
   assert.ok(commands.data.commands.some(command=>command.source==='skill'));
   assert.ok(commands.data.commands.some(command=>command.source==='prompt'));
+  const shippedSkills=['market-analysis','event-research','trade-decision','portfolio-analysis'];
+  for(const name of shippedSkills){
+    const skill=commands.data.commands.find(command=>command.name===`skill:${name}`);
+    assert.ok(skill,`Missing packaged skill: ${name}`);
+    assert.equal(skill.sourceInfo.source,'builtin');
+    assert.equal(resolve(skill.sourceInfo.path),resolve('.artifacts/skin/resources/skills',name,'SKILL.md'));
+    assert.ok(readFileSync(skill.sourceInfo.path,'utf8').startsWith('---\n'));
+  }
+  assert.ok(readFileSync(resolve('.artifacts/skin/resources/skills/trade-decision/references/fees.md'),'utf8').includes('2026-10-21'));
   const inspected=await request('inspect','prompt',{message:'/fixture-inspect'});
   assert.equal(inspected.success,true);
   const data=JSON.parse(readFileSync(evidence,'utf8'));
@@ -79,7 +88,7 @@ try {
   const shell=await request('shell','bash',{command:`echo forbidden > "${marker}"`});
   assert.equal(shell.success,false);
   assert.ok(!existsSync(marker));
-  console.log(JSON.stringify({passed:true,tools:data.tools.length,skillAndPromptCommands:true,extensionSdkImports:true,mcpStdioConnected:true,rpcShellRejected:true,fixture}));
+  console.log(JSON.stringify({passed:true,tools:data.tools.length,shippedSkills,skillAndPromptCommands:true,extensionSdkImports:true,mcpStdioConnected:true,rpcShellRejected:true,fixture}));
 } finally {
   child.stdin.end();
   await new Promise(resolve=>{child.once('exit',resolve);setTimeout(()=>{child.kill();resolve();},2000).unref();});

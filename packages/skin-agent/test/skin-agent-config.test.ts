@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, getSystemMessageText } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
+import { CONFIG_DIR_NAME, getBuiltinSkillsDir } from "../src/config.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import type { ExtensionToolContext } from "../src/core/extensions/types.ts";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
@@ -96,11 +97,153 @@ describe("configured skills", () => {
 		};
 		const loader = new DefaultResourceLoader({ ...options, additionalSkillPaths: [skillDir] });
 		await loader.reload();
-		expect(loader.getSkills().skills.map((skill) => skill.name)).toEqual(["market-review"]);
+		expect(loader.getSkills().skills.map((skill) => skill.name)).toEqual(expect.arrayContaining(["market-review"]));
 		const disabled = new DefaultResourceLoader({ ...options, noSkills: true });
 		await disabled.reload();
 		expect(disabled.getSkills().skills).toEqual([]);
+		const explicit = new DefaultResourceLoader({ ...options, noSkills: true, additionalSkillPaths: [skillDir] });
+		await explicit.reload();
+		expect(explicit.getSkills().skills.map((skill) => skill.name)).toEqual(["market-review"]);
 	});
+
+	it("discovers shipped metadata without injecting bodies and loads instructions on demand", async () => {
+		const { root } = fixture();
+		const loader = new DefaultResourceLoader({
+			cwd: root,
+			agentDir: join(root, "agent"),
+			settingsManager: SettingsManager.inMemory(),
+			noExtensions: true,
+			noThemes: true,
+			noContextFiles: true,
+		});
+		await loader.reload();
+		const skills = loader.getSkills().skills;
+		expect(skills.map((skill) => skill.name).sort()).toEqual([
+			"event-research",
+			"market-analysis",
+			"portfolio-analysis",
+			"trade-decision",
+		]);
+		expect(skills.every((skill) => skill.sourceInfo.source === "builtin")).toBe(true);
+		const prompt = buildSystemPrompt({ cwd: root, skills });
+		for (const skill of skills) {
+			expect(prompt).toContain(skill.description);
+			const body = readFileSync(skill.filePath, "utf8").split("---").slice(2).join("---").trim();
+			expect(prompt).not.toContain(body);
+		}
+		const tool = createLoadSkillTool(() => loader.getSkills().skills);
+		const run = (name: string, file?: string) =>
+			tool.execute("builtin-test", { name, file }, undefined, undefined, {} as ExtensionToolContext);
+		expect(await run("event-research")).toMatchObject({
+			content: [{ text: readFileSync(join(getBuiltinSkillsDir(), "event-research", "SKILL.md"), "utf8") }],
+		});
+		expect(await run("trade-decision", "references/fees.md")).toMatchObject({
+			content: [{ text: readFileSync(join(getBuiltinSkillsDir(), "trade-decision", "references/fees.md"), "utf8") }],
+		});
+	});
+
+	it("applies existing skill exclusions, user overrides and reload to builtins", async () => {
+		const { root } = fixture();
+		const agentDir = join(root, "agent");
+		const settingsManager = SettingsManager.inMemory({ skills: ["!event-research"] });
+		const loader = new DefaultResourceLoader({
+			cwd: root,
+			agentDir,
+			settingsManager,
+			noExtensions: true,
+			noThemes: true,
+		});
+		await loader.reload();
+		expect(loader.getSkills().skills.some((skill) => skill.name === "event-research")).toBe(false);
+		const skillDir = join(agentDir, "skills", "market-analysis");
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(
+			join(skillDir, "SKILL.md"),
+			"---\nname: market-analysis\ndescription: User market analysis.\n---\nUser instructions.",
+			"utf8",
+		);
+		await loader.reload();
+		expect(loader.getSkills().skills.find((skill) => skill.name === "market-analysis")?.filePath).toBe(
+			join(skillDir, "SKILL.md"),
+		);
+		expect(
+			loader.getSkills().diagnostics.some((diagnostic) => diagnostic.collision?.name === "market-analysis"),
+		).toBe(true);
+	});
+
+	it("keeps untrusted project skills out while shipped skills remain available", async () => {
+		const { root } = fixture();
+		const projectDir = join(root, CONFIG_DIR_NAME);
+		const skillDir = join(projectDir, "skills", "event-research");
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(
+			join(skillDir, "SKILL.md"),
+			"---\nname: event-research\ndescription: Project override.\n---\nProject instructions.",
+			"utf8",
+		);
+		writeFileSync(join(projectDir, "settings.json"), JSON.stringify({ skills: ["!market-analysis"] }), "utf8");
+		const settingsManager = SettingsManager.create(root, join(root, "agent"));
+		settingsManager.setProjectTrusted(false);
+		const loader = new DefaultResourceLoader({
+			cwd: root,
+			agentDir: join(root, "agent"),
+			settingsManager,
+			noExtensions: true,
+			noThemes: true,
+		});
+		await loader.reload();
+		expect(loader.getSkills().skills.find((skill) => skill.name === "event-research")?.sourceInfo.source).toBe(
+			"builtin",
+		);
+		expect(loader.getSkills().skills.some((skill) => skill.name === "market-analysis")).toBe(true);
+		settingsManager.setProjectTrusted(true);
+		await loader.reload();
+		expect(loader.getSkills().skills.find((skill) => skill.name === "event-research")?.filePath).toBe(
+			join(skillDir, "SKILL.md"),
+		);
+		expect(loader.getSkills().skills.some((skill) => skill.name === "market-analysis")).toBe(false);
+	});
+});
+
+it("uses the native skill loader in a session before a business tool and preserves explicit invocation", async () => {
+	const { root } = fixture();
+	const loader = new DefaultResourceLoader({
+		cwd: root,
+		agentDir: join(root, "agent"),
+		settingsManager: SettingsManager.inMemory(),
+		noThemes: true,
+		noContextFiles: true,
+		extensionFactories: [
+			createSkinExtension(
+				() => new MarketService(parseSettings({})),
+				() => new DeepSeekCredentials(AuthStorage.inMemory(), {}),
+			),
+		],
+	});
+	await loader.reload();
+	const harness = await createHarness({ resourceLoader: loader });
+	harnesses.push(harness);
+	await harness.session.bindExtensions({});
+	harness.setResponses([
+		fauxAssistantMessage([fauxToolCall("load_skill", { name: "market-analysis" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("translate_item_name", { queryText: "Redline" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("Checked the available identities."),
+	]);
+	await harness.session.prompt("Analyze Redline market evidence.");
+	const results = harness.session.messages.filter((message) => message.role === "toolResult");
+	for (const name of ["load_skill", "translate_item_name"]) {
+		expect(results.find((message) => message.role === "toolResult" && message.toolName === name)).toMatchObject({
+			isError: false,
+		});
+	}
+	harness.setResponses([fauxAssistantMessage("Reviewed the supplied instructions.")]);
+	await harness.session.prompt("/skill:event-research Explain how to verify an update.");
+	expect(
+		harness.session.messages.some(
+			(message) =>
+				message.role === "user" && JSON.stringify(message.content).includes("Reference websites and their roles"),
+		),
+	).toBe(true);
 });
 
 it("keeps normal extension tools callable alongside skin without registering coding tools", async () => {

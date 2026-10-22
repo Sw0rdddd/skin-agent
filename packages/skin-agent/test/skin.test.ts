@@ -99,6 +99,14 @@ describe("skin identity and configuration", () => {
 		expect(tools.every((tool) => !/[\u3400-\u9fff]/.test(tool.description))).toBe(true);
 		expect(SKIN_SYSTEM_PROMPT).not.toMatch(/[\u3400-\u9fff]/);
 	});
+	it("retains scope and evidence boundaries independently of skill availability", () => {
+		expect(SKIN_SYSTEM_PROMPT).toContain("Briefly decline unrelated requests");
+		expect(SKIN_SYSTEM_PROMPT).toContain("general programming");
+		expect(SKIN_SYSTEM_PROMPT).toContain("other general writing");
+		expect(SKIN_SYSTEM_PROMPT).toContain("Do not complete or use tools for the unrelated part");
+		expect(SKIN_SYSTEM_PROMPT).toContain("unvalidated methods are not reliable prediction models");
+		expect(SKIN_SYSTEM_PROMPT).not.toContain("https://");
+	});
 });
 
 describe("skin quote quality and indicators", () => {
@@ -214,7 +222,7 @@ describe("skin memory and HTTP boundaries", () => {
 		expect(result.result.channels[0].variants).toEqual([]);
 		expect(result.result.channels[0].error).toBe("Variant unavailable");
 	});
-	it("formats an actual terminal table with Chinese labels", () => {
+	it("formats an actual terminal table with English labels", () => {
 		const output = displayTable({
 			channels: [
 				{
@@ -225,9 +233,9 @@ describe("skin memory and HTTP boundaries", () => {
 				},
 			],
 		});
-		expect(output).toContain("渠道");
-		expect(output).toContain("悠悠");
-		expect(output).toContain("较旧");
+		expect(output).toContain("Market");
+		expect(output).toContain("Youpin");
+		expect(output).toContain("stale");
 		expect(output).toContain("│");
 	});
 	it("displays Chinese names and Beijing times without changing structured results", () => {
@@ -240,11 +248,55 @@ describe("skin memory and HTTP boundaries", () => {
 		};
 		const output = displayResult(summary);
 		expect(output).toContain("AK-47 | 红线（久经沙场）");
-		expect(output).toContain("渠道：悠悠");
-		expect(output).toContain("2026-10-21 20:29:03 北京时间");
-		expect(output).toContain("2026-10-21 20:14:50 北京时间");
+		expect(output).toContain("Market: Youpin");
+		expect(output).toContain("2026-10-21 20:29:03 Asia/Shanghai");
+		expect(output).toContain("2026-10-21 20:14:50 Asia/Shanghai");
 		expect(output).not.toContain("\uFFFD");
 		expect(summary.fetchedAt).toBe("2026-10-21T12:29:03.012Z");
+	});
+	it("uses English generated result text while preserving source content and missing-data states", () => {
+		const portfolio = {
+			kind: "portfolio",
+			groups: [
+				{
+					currency: "USD",
+					settlement: "steam_wallet",
+					costBasis: "100",
+					grossValue: null,
+					positions: [{ item, nameZh: "红线", quantity: 2, unitCost: 50, currency: "USD", market: "steam" }],
+					history: { quality: { validPoints: 0 } },
+				},
+			],
+		};
+		const before = structuredClone(portfolio);
+		const output = displayResult(portfolio);
+		expect(output).toContain("Steam wallet");
+		expect(output).toContain("Bid valuation: incomplete");
+		expect(output).toContain("excludes withdrawal fees");
+		expect(output).toContain("红线");
+		expect(portfolio).toEqual(before);
+		const page = displayResult({ url: "https://example.test/update", content: "原始公告", truncated: true });
+		expect(page).toContain("原始公告");
+		expect(page).toContain("Notice: content is truncated");
+		expect(displayResult({ error: "fixture" })).toContain("Query failed");
+		expect(displayResult({ status: "unavailable" })).toContain("/deepseek-api");
+		const history = displayTable({
+			channels: [
+				{
+					market: "buff",
+					currency: "USD",
+					history: {
+						validPoints: 2,
+						quality: { missingPoints: 1 },
+						actualFrom: "2026-10-20",
+						actualTo: "2026-10-21",
+					},
+				},
+			],
+		});
+		expect(history).toContain("Missing points");
+		expect(history).toContain("2026-10-20");
+		expect(history).not.toMatch(/[\u3400-\u9fff]/);
 	});
 	it("renders compact rows without a colored shell and expands details on click", () => {
 		initTheme("dark");
@@ -280,7 +332,7 @@ describe("skin memory and HTTP boundaries", () => {
 		expect(collapsed).toContain("Click");
 		expect(collapsed).not.toContain("Done");
 		expect(collapsed).toContain("to expand details");
-		expect(collapsed).not.toContain("取数时间：");
+		expect(collapsed).not.toContain("Fetched at:");
 		component.handleMouse({
 			type: "click",
 			button: "left",
@@ -295,7 +347,7 @@ describe("skin memory and HTTP boundaries", () => {
 			ctrl: false,
 		});
 		const expanded = stripAnsi(component.render(140).join("\n"));
-		expect(expanded).toContain("2026-10-21 20:29:03 北京时间");
+		expect(expanded).toContain("2026-10-21 20:29:03 Asia/Shanghai");
 		expect(expanded).toContain("to collapse details");
 	});
 	it("keeps partial failures, old quotes and history gaps visible in overview summaries", () => {

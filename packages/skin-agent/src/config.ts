@@ -403,6 +403,11 @@ export function getPackageDir(): string {
 	return findNodePackageDir(__dirname);
 }
 
+/** Text-only business skills shipped with skin in source and packaged installations. */
+export function getBuiltinSkillsDir(): string {
+	return join(getPackageDir(), "resources", "skills");
+}
+
 /**
  * Get path to built-in themes directory (shipped with package)
  * - For Bun binary: theme/ next to executable

@@ -2,7 +2,7 @@ import { array, object, type Row } from "./types.ts";
 
 const MARKET_LABELS: Record<string, string> = {
 	buff: "BUFF",
-	youpin: "悠悠",
+	youpin: "Youpin",
 	steam: "Steam",
 	skinport: "Skinport",
 	csfloat: "CSFloat",
@@ -13,10 +13,10 @@ export function marketLabel(value: unknown): string {
 }
 
 export function displayTime(value: unknown): string {
-	if (!value) return "未知";
+	if (!value) return "unknown";
 	const timestamp = Date.parse(String(value));
-	if (!Number.isFinite(timestamp)) return "时间无效";
-	return `${new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ")} 北京时间`;
+	if (!Number.isFinite(timestamp)) return "invalid timestamp";
+	return `${new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ")} Asia/Shanghai`;
 }
 
 function units(data: Row): Row[] {

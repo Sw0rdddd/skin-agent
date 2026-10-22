@@ -108,9 +108,11 @@ describe("DefaultPackageManager", () => {
 			expect(result.extensions).toEqual([]);
 			expect(result.prompts).toEqual([]);
 			expect(result.themes).toEqual([]);
-			expect(result.skills.every((r) => r.metadata.source === "auto" && r.metadata.origin === "top-level")).toBe(
-				true,
-			);
+			expect(
+				result.skills.every(
+					(r) => ["auto", "builtin"].includes(r.metadata.source) && r.metadata.origin === "top-level",
+				),
+			).toBe(true);
 		});
 
 		it("should resolve local extension paths from settings", async () => {
@@ -2018,7 +2020,7 @@ Content`,
 			const result = await packageManager.resolve();
 
 			expect(result.extensions.map((resource) => resource.path)).toEqual([join(pkgDir, "extensions", "foo.ts")]);
-			expect(result.skills).toEqual([]);
+			expect(result.skills.filter((resource) => resource.metadata.source !== "builtin")).toEqual([]);
 		});
 	});
 
