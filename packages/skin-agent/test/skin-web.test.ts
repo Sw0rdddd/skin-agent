@@ -96,7 +96,7 @@ describe("DeepSeek web evidence", () => {
 		await expect(web.search({ query: "CS2" })).rejects.toThrow(`DeepSeek HTTP ${status}`);
 		expect(fetcher).toHaveBeenCalledTimes(1);
 	});
-	it("counts retries in the shared market/web budget and stops after rate limiting", async () => {
+	it("counts retries in the shared market/web budget", async () => {
 		const fetcher = vi
 			.fn()
 			.mockResolvedValueOnce(json({}, 500))
@@ -109,10 +109,50 @@ describe("DeepSeek web evidence", () => {
 		expect(client.budget.requests).toBe(3);
 		await web.search({ query: "Valve" });
 		expect(client.budget.requests).toBe(4);
-		const limited = await setup(async () => new Response("", { status: 429, headers: { "Retry-After": "1" } }));
-		await expect(limited.web.search({ query: "CS2" })).rejects.toBeInstanceOf(RateLimitError);
-		await expect(limited.client.request("/health")).rejects.toBeInstanceOf(RateLimitError);
-		expect(limited.client.budget.requests).toBe(1);
+	});
+	it.each(["OpenSkin", "DeepSeek"] as const)("isolates %s turn stops and cooldowns", async (provider) => {
+		for (const retryAfter of [undefined, "60", new Date(Date.now() + 60_000).toUTCString()]) {
+			const fetcher = vi.fn<typeof fetch>(async () => json({ status: "ok", results: [] }));
+			fetcher.mockResolvedValueOnce(
+				new Response("", {
+					status: 429,
+					headers: retryAfter ? { "Retry-After": retryAfter } : {},
+				}),
+			);
+			const { client, web } = await setup(fetcher);
+			const market = () => client.request("/health");
+			const search = () => web.search({ query: "CS2" });
+			const limited = provider === "OpenSkin" ? market : search;
+			const healthy = provider === "OpenSkin" ? search : market;
+			await expect(limited()).rejects.toBeInstanceOf(RateLimitError);
+			await expect(limited()).rejects.toBeInstanceOf(RateLimitError);
+			await healthy();
+			expect(fetcher).toHaveBeenCalledTimes(2);
+			expect(client.budget.requests).toBe(2);
+			client.budget.reset();
+			if (retryAfter) {
+				await expect(limited()).rejects.toThrow("cooldown");
+			} else {
+				await limited();
+			}
+			await healthy();
+			expect(fetcher).toHaveBeenCalledTimes(retryAfter ? 3 : 4);
+		}
+	});
+	it("deduplicates concurrent web requests without mixing credentials or parameters", async () => {
+		const fetcher = vi.fn<typeof fetch>(async () => {
+			await delay(20);
+			return json({ results: [] });
+		});
+		const { client, web } = await setup(fetcher);
+		await Promise.all([
+			web.search({ query: "CS2" }),
+			web.search({ query: "CS2" }),
+			web.search({ query: "Valve" }),
+			client.requestWeb("search", { query: "CS2", count: 5, need_content: false }, "sk-other-test"),
+		]);
+		expect(fetcher).toHaveBeenCalledTimes(3);
+		expect(client.budget.requests).toBe(3);
 	});
 	it("shares concurrency between providers and honors cancellation", async () => {
 		let active = 0;

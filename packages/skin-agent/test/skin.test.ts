@@ -349,6 +349,87 @@ describe("skin memory and HTTP boundaries", () => {
 		await expect(client.request("/health")).rejects.toBeInstanceOf(RateLimitError);
 		expect(fetcher).toHaveBeenCalledTimes(1);
 	});
+	it("deduplicates equivalent HTTP parameters and removes settled and failed requests", async () => {
+		const fetcher = vi.fn<typeof fetch>(async () => json({ status: "up" }));
+		const client = new OpenSkinClient(settings(), fetcher);
+		const requests = () =>
+			Promise.all([
+				client.request("/v1/items", { search: item, page: 1 }),
+				client.request("/v1/items", { page: 1, search: item }),
+			]);
+		const results = await requests();
+		expect(results[0]).toEqual(results[1]);
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		await requests();
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		fetcher.mockResolvedValueOnce(json({}, 500));
+		const failures = await Promise.allSettled([client.request("/health"), client.request("/health")]);
+		expect(failures.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+		await client.request("/health");
+		expect(fetcher).toHaveBeenCalledTimes(4);
+	});
+	it("shares one market result reference and lets refresh bypass only completed cache", async () => {
+		const fetcher = vi.fn<typeof fetch>(async () => json({ prices: {} }));
+		const config = settings();
+		const service = new MarketService(config, new OpenSkinClient(config, fetcher), names());
+		const query = { kind: "quotes", item, markets: ["buff"] } as const;
+		const run = (refresh = false) => service.query({ ...query, markets: [...query.markets] }, refresh);
+		const first = await Promise.all([run(), run()]);
+		expect(first[0].ref).toBe(first[1].ref);
+		expect(first[0].cached).toBe(false);
+		expect(service.cache.size).toBe(1);
+		expect(await run()).toMatchObject({ ref: first[0].ref, cached: true });
+		const refreshed = await Promise.all([run(true), run(true)]);
+		expect(refreshed[0].ref).toBe(refreshed[1].ref);
+		expect(refreshed[0].ref).not.toBe(first[0].ref);
+		expect(service.cache.get(refreshed[0].ref)).toBeDefined();
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+	it("cancels a market waiter independently and aborts HTTP only when all waiters leave", async () => {
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let upstreamSignal: AbortSignal | null | undefined;
+		const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+			upstreamSignal = init?.signal;
+			started.resolve();
+			await release.promise;
+			return json({ status: "up" });
+		});
+		const config = settings();
+		const client = new OpenSkinClient(config, fetcher);
+		const service = new MarketService(config, client, names());
+		const controller = new AbortController();
+		const canceled = service.query({ kind: "status" }, false, controller.signal);
+		const remaining = service.query({ kind: "status" });
+		await started.promise;
+		controller.abort();
+		await expect(canceled).rejects.toThrow();
+		expect(upstreamSignal?.aborted).toBe(false);
+		release.resolve();
+		await expect(remaining).resolves.toMatchObject({ result: { data: { status: "up" } } });
+		expect(fetcher).toHaveBeenCalledTimes(1);
+
+		const first = new AbortController();
+		const second = new AbortController();
+		const hanging = Promise.withResolvers<void>();
+		fetcher.mockImplementation(async (_url, init) => {
+			upstreamSignal = init?.signal;
+			hanging.resolve();
+			await delay(1000, undefined, { signal: init?.signal ?? undefined });
+			return json({});
+		});
+		const one = client.request("/health", {}, first.signal);
+		const two = client.request("/health", {}, second.signal);
+		await hanging.promise;
+		first.abort();
+		await expect(one).rejects.toThrow();
+		expect(upstreamSignal?.aborted).toBe(false);
+		second.abort();
+		await expect(two).rejects.toThrow();
+		expect(upstreamSignal?.aborted).toBe(true);
+		fetcher.mockImplementation(async () => json({ status: "recovered" }));
+		await expect(client.request("/health")).resolves.toEqual({ status: "recovered" });
+	});
 	it("limits actual concurrency to five", async () => {
 		let active = 0;
 		let peak = 0;
@@ -359,7 +440,7 @@ describe("skin memory and HTTP boundaries", () => {
 			active--;
 			return json({});
 		});
-		await Promise.all(Array.from({ length: 12 }, () => client.request("/health")));
+		await Promise.all(Array.from({ length: 12 }, (_, page) => client.request("/v1/items", { page })));
 		expect(peak).toBe(5);
 	});
 	it("propagates cancellation while waiting and during requests", async () => {

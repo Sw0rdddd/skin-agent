@@ -1,6 +1,7 @@
 import { Decimal } from "decimal.js";
 import { MarketCache } from "./cache.ts";
 import { OpenSkinClient, RateLimitError } from "./client.ts";
+import { InFlightRequests, requestKey } from "./in-flight.ts";
 import { DAY, dateRange, historyIndicators, validateDate } from "./indicators.ts";
 import { NameIndex } from "./names.ts";
 import type { SkinSettings } from "./settings.ts";
@@ -112,7 +113,10 @@ export function normalizeQuote(market: Market, raw: Row, fetchedAt: string, sett
 	};
 }
 
+type QueryResult = { ref: string; result: MarketResult; cached: boolean };
+
 export class MarketService {
+	private inFlight = new InFlightRequests<QueryResult>();
 	readonly client: OpenSkinClient;
 	readonly cache: MarketCache;
 	readonly names: NameIndex;
@@ -129,11 +133,8 @@ export class MarketService {
 		this.previousQuotes.clear();
 		this.client.budget.reset();
 	}
-	async query(
-		input: Query,
-		refresh = false,
-		signal?: AbortSignal,
-	): Promise<{ ref: string; result: MarketResult; cached: boolean }> {
+	async query(input: Query, refresh = false, signal?: AbortSignal): Promise<QueryResult> {
+		signal?.throwIfAborted();
 		const query: Query = { ...input };
 		if (["quotes", "history", "variants"].includes(query.kind))
 			query.markets = [...new Set(query.markets ?? this.settings.defaultMarkets)];
@@ -152,6 +153,9 @@ export class MarketService {
 			const cached = this.cache.find(query);
 			if (cached) return { ref: cached.ref, result: cached.value, cached: true };
 		}
+		return this.inFlight.run(requestKey(query), (sharedSignal) => this.fetchQuery(query, sharedSignal), signal);
+	}
+	private async fetchQuery(query: Query, signal: AbortSignal): Promise<QueryResult> {
 		const fetchedAt = new Date().toISOString();
 		const result: MarketResult = { query, fetchedAt, channels: [] };
 		if (query.item)
@@ -269,6 +273,7 @@ export class MarketService {
 			channel.warnings.push("Steam depth only; does not represent domestic platforms or guaranteed execution");
 			result.channels = [channel];
 		}
+		signal.throwIfAborted();
 		const ttl = ["history"].includes(query.kind) ? this.settings.historyTtlSeconds : this.settings.quoteTtlSeconds;
 		return { ref: this.cache.put(result, ttl * 1000), result, cached: false };
 	}

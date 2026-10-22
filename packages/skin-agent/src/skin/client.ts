@@ -1,23 +1,30 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { InFlightRequests, requestKey } from "./in-flight.ts";
 import type { SkinSettings } from "./settings.ts";
 import { object, type Row } from "./types.ts";
+
+type Provider = "OpenSkin" | "DeepSeek";
 
 export class RateLimitError extends Error {}
 
 export class TurnBudget {
 	tools = 0;
 	requests = 0;
-	stopped = false;
+	private stopped = new Set<Provider>();
 	reset(): void {
 		this.tools = 0;
 		this.requests = 0;
-		this.stopped = false;
+		this.stopped.clear();
 	}
 	tool(): void {
 		this.tools++;
 	}
-	request(): void {
-		if (this.stopped) throw new RateLimitError("Requests stopped after HTTP 429 for this turn.");
+	stop(provider: Provider): void {
+		this.stopped.add(provider);
+	}
+	request(provider: Provider): void {
+		if (this.stopped.has(provider))
+			throw new RateLimitError(`${provider} requests stopped after HTTP 429 for this turn.`);
 		this.requests++;
 	}
 }
@@ -28,7 +35,8 @@ export class OpenSkinClient {
 	private fetcher: typeof fetch;
 	private active = 0;
 	private nextStart = 0;
-	private retryAfterUntil = 0;
+	private retryAfterUntil: Record<Provider, number> = { OpenSkin: 0, DeepSeek: 0 };
+	private inFlight = new InFlightRequests<Row>();
 	constructor(settings: SkinSettings, fetcher: typeof fetch = fetch) {
 		this.settings = settings;
 		this.fetcher = fetcher;
@@ -54,7 +62,7 @@ export class OpenSkinClient {
 		}
 	}
 	private async requestApi(
-		provider: "OpenSkin" | "DeepSeek",
+		provider: Provider,
 		route: string,
 		parameters: Row,
 		isPost: boolean,
@@ -62,15 +70,33 @@ export class OpenSkinClient {
 		allowHealth503 = false,
 		apiKey?: string,
 	): Promise<Row> {
+		const key = requestKey([provider, route, parameters, isPost, allowHealth503, apiKey]);
+		return this.inFlight.run(
+			key,
+			(sharedSignal) =>
+				this.executeRequest(provider, route, parameters, isPost, sharedSignal, allowHealth503, apiKey),
+			signal,
+		);
+	}
+	private async executeRequest(
+		provider: Provider,
+		route: string,
+		parameters: Row,
+		isPost: boolean,
+		signal: AbortSignal,
+		allowHealth503: boolean,
+		apiKey?: string,
+	): Promise<Row> {
 		for (let attempt = 0; ; attempt++) {
 			signal?.throwIfAborted();
 			while (this.active >= this.settings.concurrency || Date.now() < this.nextStart)
 				await delay(10, undefined, { signal });
-			if (Date.now() < this.retryAfterUntil)
+			if (Date.now() < this.retryAfterUntil[provider])
 				throw new RateLimitError(
-					`HTTP Retry-After cooldown is active until ${new Date(this.retryAfterUntil).toISOString()}`,
+					`HTTP Retry-After cooldown is active until ${new Date(this.retryAfterUntil[provider]).toISOString()}`,
 				);
-			this.budget.request();
+			signal.throwIfAborted();
+			this.budget.request(provider);
 			this.active++;
 			this.nextStart = Date.now() + this.settings.requestIntervalMs;
 			try {
@@ -95,14 +121,15 @@ export class OpenSkinClient {
 					...(isPost ? { body: JSON.stringify(parameters) } : {}),
 				});
 				if (response.status === 429) {
-					this.budget.stopped = true;
+					this.budget.stop(provider);
 					const retryAfter = response.headers.get("retry-after");
 					if (retryAfter) {
 						const seconds = Number(retryAfter);
 						const until = Number.isFinite(seconds)
 							? Date.now() + Math.max(0, seconds) * 1000
 							: Date.parse(retryAfter);
-						if (Number.isFinite(until)) this.retryAfterUntil = until;
+						if (Number.isFinite(until))
+							this.retryAfterUntil[provider] = Math.max(this.retryAfterUntil[provider], until);
 					}
 					await response.body?.cancel();
 					throw new RateLimitError(
