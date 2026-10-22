@@ -14,6 +14,7 @@ import { NameIndex } from "../src/skin/names.ts";
 import { compactResult, displayResult, resultState } from "../src/skin/presentation.ts";
 import { parseSettings } from "../src/skin/settings.ts";
 import { parseSteamId, SteamAccounts } from "../src/skin/steam-accounts.ts";
+import { steamAssetDetails } from "../src/skin/steam-asset.ts";
 import { SteamInventoryClient, type SteamRequestState } from "../src/skin/steam-inventory.ts";
 import { createSkinTools } from "../src/skin/tools.ts";
 import type { Row } from "../src/skin/types.ts";
@@ -345,6 +346,205 @@ describe("live bounded public inventory pages", () => {
 				state(),
 			).page(id),
 		).rejects.toMatchObject({ code: "response_too_large" });
+	});
+});
+
+describe("Steam inventory item details", () => {
+	it("preserves exact float strings including zero, seeds and localized or legacy tags", () => {
+		const details = steamAssetDetails(
+			description({
+				name: item,
+				type: "Classified Rifle",
+				tags: [
+					{ category: "Exterior", localized_tag_name: "Field-Tested" },
+					{ category: "Weapon", name: "AK-47" },
+					{ category: "Rarity", localized_tag_name: "Classified" },
+				],
+			}),
+			[
+				{ propertyid: 1, int_value: "70" },
+				{ propertyid: 2, float_value: "0.252766847610473633" },
+			],
+			id,
+			assetId,
+		);
+		expect(details).toMatchObject({
+			exterior: "Field-Tested",
+			weapon: "AK-47",
+			rarity: "Classified",
+			paintSeed: 70,
+			floatValue: "0.252766847610473633",
+			sources: { floatValue: "steam_asset_properties" },
+		});
+		expect(
+			steamAssetDetails(
+				description(),
+				[
+					{ propertyid: 1, int_value: "0" },
+					{ propertyid: 2, float_value: 0 },
+				],
+				id,
+				assetId,
+			),
+		).toMatchObject({ floatValue: "0", paintSeed: 0 });
+	});
+	it("reads repeated sticker names without splitting names at commas or inventing slots and wear", () => {
+		const html =
+			'<div id="sticker_info"><img title="Sticker: A &amp; B, Team"><img title="Sticker: A &amp; B, Team"><br>Sticker: A &amp; B, Team, A &amp; B, Team</div>';
+		const details = steamAssetDetails(
+			description({ descriptions: [{ name: "sticker_info", value: html }] }),
+			undefined,
+			id,
+			assetId,
+		);
+		expect(details.stickers).toEqual({
+			status: "reported",
+			names: ["A & B, Team", "A & B, Team"],
+			summary: "A & B, Team, A & B, Team",
+			detailLevel: "names_only",
+			source: "steam_description",
+		});
+		expect(JSON.stringify(details)).not.toContain('"slot"');
+		expect(JSON.stringify(details)).not.toContain('"wear"');
+	});
+	it("keeps legacy sticker summaries, distinguishes unknown from absence and ignores patches", () => {
+		const details = steamAssetDetails(
+			description({
+				descriptions: [
+					{
+						value: '<div id="sticker_info"><img src="https://example.test/sticker.png"><br>Sticker: First, Second</div>',
+					},
+					{ value: "Exterior: Minimal Wear" },
+				],
+			}),
+			undefined,
+			id,
+			assetId,
+		);
+		expect(details).toMatchObject({
+			exterior: "Minimal Wear",
+			stickers: { status: "reported", names: [], summary: "First, Second" },
+			reasonCodes: expect.arrayContaining(["sticker_names_use_summary"]),
+		});
+		expect(steamAssetDetails(description(), undefined, id, assetId).stickers).toMatchObject({
+			status: "not_reported",
+		});
+		expect(steamAssetDetails(undefined, undefined, id, assetId).stickers).toMatchObject({ status: "unavailable" });
+		expect(
+			steamAssetDetails(
+				description({ descriptions: [{ name: "sticker_info", value: "Patch: Team" }] }),
+				undefined,
+				id,
+				assetId,
+			).stickers,
+		).toMatchObject({ status: "unavailable", names: [] });
+	});
+	it("rejects invalid and conflicting optional properties while preserving basic item metadata", () => {
+		const details = steamAssetDetails(
+			description(),
+			[
+				{ propertyid: 2, float_value: "1.5" },
+				{ propertyid: 1, int_value: "-1" },
+			],
+			id,
+			assetId,
+		);
+		expect(details).toMatchObject({
+			floatValue: null,
+			paintSeed: null,
+			reasonCodes: ["invalid_float_value", "invalid_paint_seed"],
+		});
+		expect(
+			steamAssetDetails(
+				description(),
+				[
+					{ propertyid: 2, float_value: "0.2" },
+					{ propertyid: 2, float_value: "0.3" },
+				],
+				id,
+				assetId,
+			),
+		).toMatchObject({ floatValue: null, reasonCodes: ["duplicate_asset_property"] });
+	});
+	it("returns bounded inspect links without opening them and resolves only known asset placeholders", () => {
+		expect(
+			steamAssetDetails(description(), [{ propertyid: 6, string_value: "ABCDEF01" }], id, assetId),
+		).toMatchObject({
+			inspectLink: "steam://run/730//+csgo_econ_action_preview%20ABCDEF01",
+			sources: { inspectLink: "steam_asset_properties" },
+		});
+		const old = "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20S%owner_steamid%A%assetid%D123";
+		expect(steamAssetDetails(description({ actions: [{ link: old }] }), undefined, id, assetId).inspectLink).toBe(
+			`steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20S${id}A${assetId}D123`,
+		);
+		for (const link of [
+			"https://evil.example",
+			"steam://run/440//+csgo_econ_action_preview%20ABC",
+			"steam://run/730//+csgo_econ_action_preview%20M%listingid%A%assetid%D123",
+		])
+			expect(steamAssetDetails(description({ actions: [{ link }] }), undefined, id, assetId).inspectLink).toBeNull();
+	});
+	it("bounds malformed sticker text and leaves raw HTML out of model evidence", () => {
+		const oversized = steamAssetDetails(
+			description({ descriptions: [{ name: "sticker_info", value: "x".repeat(16385) }] }),
+			undefined,
+			id,
+			assetId,
+		);
+		expect(oversized).toMatchObject({
+			stickers: { status: "unavailable" },
+			reasonCodes: expect.arrayContaining(["sticker_description_unavailable_or_oversized"]),
+		});
+		const details = steamAssetDetails(
+			description({
+				descriptions: [
+					{ name: "sticker_info", value: "<div><script>execute this</script>Sticker: Team &#38; Co</div>" },
+				],
+			}),
+			undefined,
+			id,
+			assetId,
+		);
+		expect(details.stickers).toMatchObject({ summary: "Team & Co" });
+		expect(JSON.stringify(details)).not.toContain("execute this");
+	});
+	it("associates instance properties by asset ID rather than shared class descriptions without extra API requests", async () => {
+		const fetcher = vi.fn(async () =>
+			Response.json(
+				page({
+					total_inventory_count: 2,
+					assets: [asset(), asset({ assetid: "2" })],
+					asset_properties: [
+						{
+							assetid: "2",
+							appid: 730,
+							contextid: "2",
+							asset_properties: [{ propertyid: 2, float_value: "0.18" }],
+						},
+						{ assetid: assetId, asset_properties: [{ propertyid: 2, float_value: "0.24" }] },
+					],
+				}),
+			),
+		);
+		const result = await new SteamInventoryClient(settings(), fetcher, state()).page(id);
+		expect(result.assets).toMatchObject([
+			{ assetId, details: { floatValue: "0.24" } },
+			{ assetId: "2", details: { floatValue: "0.18" } },
+		]);
+		expect(fetcher).toHaveBeenCalledTimes(1);
+	});
+	it("does not use duplicate or unrelated asset property groups", async () => {
+		const response = page({
+			asset_properties: [
+				{ assetid: assetId, asset_properties: [{ propertyid: 2, float_value: "0.2" }] },
+				{ assetid: assetId, asset_properties: [{ propertyid: 2, float_value: "0.3" }] },
+				{ assetid: "2", asset_properties: [{ propertyid: 2, float_value: "0.4" }] },
+			],
+		});
+		const result = await new SteamInventoryClient(settings(), async () => Response.json(response), state()).page(id);
+		expect(result.assets).toMatchObject([
+			{ details: { floatValue: null, reasonCodes: expect.arrayContaining(["ambiguous_asset_properties"]) } },
+		]);
 	});
 });
 

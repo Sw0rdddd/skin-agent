@@ -2,7 +2,7 @@
 
 ## Float and wear
 
-A market wear category is not a verified individual float. The ordinary tools do not expose a universal per-float appraisal model or establish premiums within a wear band. Use an actual float supplied by the user as attributed information; verify externally when an accessible relevant source supports it. Never manufacture a linear price-per-float rule.
+A market wear category is not a verified individual float. get_steam_inventory may supply details.floatValue from the asset's Steam properties, with its source and precision preserved; missing values remain unknown. Use that as dated Steam-reported evidence, not an independent inspection. The ordinary tools do not expose a universal per-float appraisal model or establish premiums within a wear band. Attribute user-supplied floats separately and verify externally when an accessible relevant source supports it. Never manufacture a linear price-per-float rule.
 
 Two listings with different floats can also differ in stickers, patterns, availability or seller expectations. Do not attribute their entire asking-price difference to float. Without relevant comparable evidence, explain the limitation rather than supply a numerical premium.
 
@@ -10,7 +10,7 @@ Two listings with different floats can also differ in stickers, patterns, availa
 
 The price of unapplied stickers is not automatically added to the skin's value. Placement, condition, combination, underlying item and buyer preferences can matter, but existing quote tools do not calculate a reliable craft appraisal. Do not invent a universal sticker-value retention percentage or assume applied stickers can be recovered and sold separately.
 
-Treat a screenshot or user-described combination as a supplied claim. The runtime may not support inspecting images, inventory or inspect links; do not claim to have inspected an asset unless the available capability actually did so. A generic catalog image cannot verify the attributes of the listed item.
+get_steam_inventory can expose sticker names and a summary from Steam descriptions. Repeated names are retained; summary-only formats do not supply verified individual name boundaries. This evidence does not establish slot, position, rotation or scraping wear; a missing report is not proof of an unmodified item. Treat a screenshot or user-described combination as a supplied claim. The runtime does not open or decode returned inspect links or necessarily support inspecting images; do not claim an independent inspection. A generic catalog image cannot verify a specific item's attributes.
 
 ## Phases, patterns and Fade
 

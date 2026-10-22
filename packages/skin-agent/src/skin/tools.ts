@@ -271,7 +271,7 @@ export function createSkinTools(
 	);
 	register(
 		"get_steam_inventory",
-		"Fetch one live page of a public CS2 inventory by saved account alias, SteamID64 or HTTPS numeric Steam profile URL. No login, /id/ vanity resolution, prices or full-inventory valuation. Continue only as needed using nextCursor; a page is not an atomic complete inventory snapshot.",
+		"Fetch one live page of public CS2 inventory by saved alias, SteamID64 or HTTPS numeric profile URL. Includes supplied exterior, exact float string, paint seed, sticker names/summary and inspect link; missing metadata remains unknown. Sticker placement/scraping and premiums are not inferred. No login, /id/ resolution or valuation. Continue only as needed with nextCursor; pages are not an atomic snapshot.",
 		Type.Object({
 			account: Type.String({ minLength: 1, maxLength: 300 }),
 			cursor: Type.Optional(Type.String({ pattern: "^[0-9]{1,20}$" })),

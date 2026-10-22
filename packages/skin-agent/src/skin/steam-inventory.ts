@@ -4,7 +4,8 @@ import { InFlightRequests, requestKey } from "./in-flight.ts";
 import type { NameIndex } from "./names.ts";
 import type { SkinSettings } from "./settings.ts";
 import { parseSteamId, SteamError } from "./steam-accounts.ts";
-import { object, type Row } from "./types.ts";
+import { steamAssetDetails } from "./steam-asset.ts";
+import { array, object, type Row } from "./types.ts";
 
 export interface SteamRequestState {
 	active: boolean;
@@ -82,6 +83,21 @@ export class SteamInventoryClient {
 				lookup.set(`${row.classid}:${row.instanceid ?? "0"}`, row);
 		}
 		const seen = new Set<string>();
+		const propertyLookup = new Map<string, unknown>();
+		const duplicateProperties = new Set<string>();
+		if (Array.isArray(response.asset_properties)) {
+			for (const value of array(response.asset_properties)) {
+				const row = object(value);
+				if (
+					!validId(row.assetid) ||
+					(row.appid !== undefined && row.appid !== 730) ||
+					(row.contextid !== undefined && row.contextid !== "2")
+				)
+					continue;
+				if (propertyLookup.has(row.assetid)) duplicateProperties.add(row.assetid);
+				propertyLookup.set(row.assetid, row.asset_properties);
+			}
+		}
 		const assets = rawAssets.map((value) => {
 			const row = object(value);
 			if (
@@ -111,6 +127,14 @@ export class SteamInventoryClient {
 			if (!hashName) reasons.push("missing_market_identity");
 			if (tradable === null || marketable === null) reasons.push("unknown_asset_permissions");
 			const local = hashName ? names?.records.find((candidate) => candidate.marketHashName === hashName) : undefined;
+			const details = steamAssetDetails(
+				description,
+				duplicateProperties.has(row.assetid) ? undefined : propertyLookup.get(row.assetid),
+				steamId64,
+				row.assetid,
+			);
+			if (duplicateProperties.has(row.assetid))
+				details.reasonCodes = [...array(details.reasonCodes), "ambiguous_asset_properties"];
 			return {
 				assetId: row.assetid,
 				classId: row.classid,
@@ -120,6 +144,7 @@ export class SteamInventoryClient {
 				...(local?.nameZh ? { nameZh: local.nameZh } : {}),
 				tradable,
 				marketable,
+				details,
 			};
 		});
 		return {
@@ -139,7 +164,7 @@ export class SteamInventoryClient {
 			cursor: cursor ?? null,
 			coverage: cursor || hasMore || reasons.length ? "page_only" : "all_visible_assets",
 			instruction:
-				"Only this page was requested. Steam's reported count may include non-visible items; pagination is not an atomic snapshot. Asset amounts and IDs are strings. No costs, prices, individual float/sticker appraisals or execution guarantees are supplied. Query market evidence only for user-relevant items.",
+				"Only this page was requested. Steam's reported count may include non-visible items; pagination is not an atomic snapshot. Asset IDs, amounts and supplied float values are strings. Details preserve upstream metadata, not an independent inspection or appraisal. Missing fields and not_reported stickers do not prove absence. Sticker names/summary do not establish placement, scraping wear or resale premiums. Inspect links are returned only, never opened. No costs, prices or execution guarantees. Query market evidence only for user-relevant items.",
 		};
 	}
 	private async request(
