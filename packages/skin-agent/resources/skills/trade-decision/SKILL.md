@@ -21,7 +21,17 @@ Buying and selling are different questions. Immediate buying generally faces the
 - Consider relevant catalysts using event-research when they could change the view. Do not force a news search for pure quotes or arithmetic. A verified event may still have uncertain price implications or already be reflected in prices.
 - Review what can be said about exit liquidity. A missing or generic bid, stale quote, uncertain volume or platform restrictions limit executable conclusions. Steam depth is not domestic depth; listing counts and unverified historical volume cannot establish fill capacity.
 
-## Costs and settlement
+## Quantitative evidence requirements
+
+Tie each material leaning to the actual figures and their definitions. Relevant evidence includes current ask/bid, platform and currency, source/fetch times and freshness; period start/end dates, coverage and exact baselines; measured changes, volatility and contiguous-segment drawdown; spread, applicable costs and exit evidence. Reuse tool calculations rather than substitute adjectives such as "strong", "cheap" or "liquid" for missing numbers. Choose relevant measures, not a fixed answer table or a requirement to display every field.
+
+Read requestStatus, dataQuality, decisionUsable and machine-readable reasonCodes separately. Request success is not complete data. A cached quote must pass freshness checks at the time of use. decisionUsable means basic research eligibility only, not investment merit, prediction reliability, an executable signal or guaranteed execution. Stale, unknown-time, crossed, currency-inconsistent or critically incomplete quotes cannot support a reliable immediate entry/exit calculation. Retain supported historical analysis or conditional scenarios and identify the specific missing immediate evidence.
+
+Never fill a missing baseline or missing indicator, annualize the tool's unannualized volatility without an explicit separate calculation, or treat observed drawdown as a bound on future losses. Separate gross spread from proceeds after known fees. State the inputs and arithmetic of a scenario; unknown costs are not zero.
+
+Domestic order counts are quotation-liquidity proxies; a zero is valid evidence of low liquidity and a missing field is unavailable evidence. Steam executed-volume measures Steam activity only. Neither proves domestic execution capacity or transaction volume. A scan research rank may guide what to investigate but cannot substitute for this item's quantitative decision evidence, and is never a future-upside probability.
+
+## Fee interpretation
 
 Read [references/fees.md](references/fees.md) when estimating proceeds, interpreting platform fee conventions or comparing cash and Steam settlement. Use load_skill with name trade-decision and file references/fees.md. Its dated references are not live quotes of today's rules; verify an updated official rule when it matters.
 

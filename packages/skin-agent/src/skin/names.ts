@@ -130,7 +130,7 @@ export class NameIndex {
 				.find((candidate) => candidate.name === name);
 			if (!item)
 				throw new Error(
-					"Item identity is not verified. Use translate_item_name or search_items and select a complete market_hash_name.",
+					"Item identity is not verified. Use search_items in local or online mode and select a complete market_hash_name.",
 				);
 			record = {
 				id: `online:${name}`,

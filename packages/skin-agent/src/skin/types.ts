@@ -47,7 +47,7 @@ export interface Query {
 
 export interface Channel {
 	market: Market;
-	currency: "CNY" | "USD";
+	currency: "CNY" | "USD" | null;
 	quote?: Row;
 	history?: {
 		requestedFrom: string;

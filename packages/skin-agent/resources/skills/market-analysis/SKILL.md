@@ -10,7 +10,7 @@ Build an evidence-based account of what changed, on which market, over which per
 ## Frame the question and identity
 
 - Identify whether the user wants a historical description, a current comparison, a variant premium, an explanation or an investment decision. Use the user's period and platforms; otherwise state a useful working window rather than silently assuming an investment horizon.
-- Reuse verified complete identities. Use translate_item_name for unresolved names and search_items when the local index is insufficient; online catalog queries require English. Confirm ambiguity involving wear, StatTrak/Souvenir, phase, seed or an actually different item. Do not repeatedly resolve an identity already confirmed.
+- Reuse verified complete identities. Use search_items in local mode for deterministic name resolution, or explicit online mode when the local index is insufficient; online catalog queries require English. Confirm ambiguity involving wear, StatTrak/Souvenir, phase, seed or an actually different item. Do not repeatedly resolve an identity already confirmed.
 - An explicit all-wear/all-version comparison means enumerate verified candidates and compare manageable batches, not demand a single version. A normal item quote cannot stand in for a requested phase or seed.
 
 ## Select evidence efficiently
@@ -19,8 +19,8 @@ Build an evidence-based account of what changed, on which market, over which per
 - History defaults to configured complete UTC days ending yesterday. Daily observations describe daily buckets, not independently verified closing prices or OHLC candles. Hourly or 10-minute data may help locate an intraday move when coverage permits.
 - For ordinary multi-item comparisons use compare_items. Compare by platform, currency, interval and common covered window. Individual full-period changes do not provide a fair common-window comparison.
 - For phases, patterns and Fade use get_variant_quotes with the verified selector. Generic bids may not be variant-specific; an observed premium is not an executable exit bid. Use get_steam_orderbook only for Steam depth.
-- Use get_data_details for a bounded slice needed to investigate a gap, discontinuity or event window. Use analyze_market_data only when a different analysis window is needed. A resultRef is process-local; after eviction or restart, supply its original query and recognize the new fetchedAt. Do not request full datasets into context.
-- get_source_status diagnoses service/feed trouble; it is not routine proof that individual quotes are fresh. render_result is optional formatting, not an analytical step.
+- Use get_data_details for a bounded slice needed to investigate a gap, discontinuity or event window. Use analyze_market_data only when a different analysis window is needed. Preserve source and fetch times when comparing evidence. Do not request full datasets into context.
+- get_source_status diagnoses service/feed trouble; it is not routine proof that individual quotes are fresh. Formatting belongs to the display layer, not an additional model tool call.
 
 ## Audit quality before interpreting changes
 

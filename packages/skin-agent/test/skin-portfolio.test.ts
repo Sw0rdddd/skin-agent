@@ -13,6 +13,8 @@ function observation(item: string, quantity: number, prices = [100, 200, 100]): 
 	return {
 		position: { item, market: "youpin", quantity, unitCost: 80, currency: "CNY" },
 		bid: 100,
+		ask: 101,
+		sourceTime: new Date().toISOString(),
 		quoteCurrency: "CNY",
 		history: prices.map((price, index) => ({
 			timestamp: `2026-10-${18 + index}T00:00:00.000Z`,
@@ -76,6 +78,48 @@ describe("fixed snapshot portfolio analysis", () => {
 			["USD", "cash"],
 			["USD", "steam_wallet"],
 		]);
+	});
+	it("excludes stale, undated and crossed quotes while retaining reference bids and historical analysis", () => {
+		const now = Date.parse("2026-10-22T12:00:00Z");
+		const valid = observation("A", 1);
+		valid.sourceTime = new Date(now).toISOString();
+		const stale = observation("B", 2);
+		stale.sourceTime = new Date(now - 61 * 60000).toISOString();
+		const undated = observation("C", 1);
+		undated.sourceTime = null;
+		const crossed = observation("D", 1);
+		crossed.sourceTime = valid.sourceTime;
+		crossed.ask = 99;
+		const result = summarizePortfolio(
+			[valid, stale, undated, crossed],
+			from,
+			to,
+			{},
+			parseSettings({ staleMinutes: { youpin: 60 } }),
+			now,
+		);
+		const group = object(array(result.groups)[0]);
+		expect(result).toMatchObject({
+			requestStatus: "success",
+			dataQuality: { status: "incomplete" },
+			decisionUsable: false,
+		});
+		expect(group).toMatchObject({
+			grossValue: null,
+			coveredGrossValue: "100",
+			quoteCoverage: { availablePositions: 1, totalPositions: 4 },
+			history: { quality: { coverage: 1 } },
+		});
+		expect(
+			array(group.positions)
+				.slice(1)
+				.map((position) => object(position).reasonCodes),
+		).toEqual([["quote_stale"], ["source_time_missing"], ["crossed_quote"]]);
+		expect(
+			array(group.positions)
+				.slice(1)
+				.every((position) => object(position).bid === 100 && object(position).grossValue === null),
+		).toBe(true);
 	});
 	it("uses only shared history timestamps and never forward fills gaps", () => {
 		const b = observation("B", 1);

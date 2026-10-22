@@ -8,10 +8,10 @@ import { OpenSkinClient, RateLimitError } from "../src/skin/client.ts";
 import { DAY, dateRange, historyIndicators, validateDate } from "../src/skin/indicators.ts";
 import { MarketService, normalizeQuote, sourceAge } from "../src/skin/market.ts";
 import { NameIndex, type NameRecord } from "../src/skin/names.ts";
-import { compactResult, resultState } from "../src/skin/presentation.ts";
+import { compactResult, displayResult, displayTable, resultState } from "../src/skin/presentation.ts";
 import { SKIN_SYSTEM_PROMPT } from "../src/skin/prompt.ts";
 import { DEFAULTS, parseSettings } from "../src/skin/settings.ts";
-import { createSkinTools, displayResult, displayTable, normalizeMarkets, TOOL_LABELS } from "../src/skin/tools.ts";
+import { createSkinTools, normalizeMarkets, TOOL_LABELS } from "../src/skin/tools.ts";
 import type { HistoryPoint, MarketResult } from "../src/skin/types.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 

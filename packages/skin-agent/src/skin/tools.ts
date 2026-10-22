@@ -1,4 +1,4 @@
-import { Text, visibleWidth } from "@earendil-works/pi-tui";
+import { Text } from "@earendil-works/pi-tui";
 import { type Static, type TSchema, Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../core/extensions/types.ts";
 import { keyDisplayText } from "../modes/interactive/components/keybinding-hints.ts";
@@ -6,7 +6,7 @@ import { RateLimitError } from "./client.ts";
 import { DAY, dateRange, historyIndicators, intervalMs, validateDate } from "./indicators.ts";
 import type { MarketService } from "./market.ts";
 import { analyzePortfolio } from "./portfolio.ts";
-import { compactResult, displayTime, marketLabel, resultState } from "./presentation.ts";
+import { compactResult, displayResult, resultState } from "./presentation.ts";
 import { array, MARKETS, type Market, object, type Query, type Row } from "./types.ts";
 import { type DeepSeekWeb, WEB_NOT_CONFIGURED } from "./web.ts";
 
@@ -49,16 +49,15 @@ const querySchema = Type.Object({
 	variantKind: Type.Optional(Type.Union([Type.Literal("phase"), Type.Literal("pattern"), Type.Literal("fade")])),
 });
 const referenceFields = {
-	resultRef: Type.String({ description: "Process-local result reference from an earlier tool result." }),
-	query: Type.Optional(querySchema),
+	resultRef: Type.String({ description: "Evidence reference from an earlier tool result." }),
 };
-const refresh = Type.Optional(Type.Boolean({ description: "Bypass process cache. Upstream caching still applies." }));
 
 export const TOOL_LABELS: Record<string, string> = {
-	translate_item_name: "Resolve item name",
 	search_items: "Search items",
 	get_item_profile: "Item profile",
 	get_current_quotes: "Current quotes",
+	get_bulk_quotes: "Bulk quotes",
+	scan_market: "Scan market",
 	get_price_history: "Price history",
 	get_market_overview: "Market overview",
 	get_variant_quotes: "Variant quotes",
@@ -68,7 +67,6 @@ export const TOOL_LABELS: Record<string, string> = {
 	analyze_portfolio: "Analyze portfolio",
 	get_data_details: "Data details",
 	get_source_status: "Source status",
-	render_result: "Render result",
 	search: "Web search",
 	fetch: "Fetch page",
 };
@@ -115,139 +113,27 @@ function historyQuery(
 	};
 }
 
-export function displayResult(data: Row): string {
-	if (data.kind === "portfolio") {
-		return array(data.groups)
-			.map(object)
-			.map((group) =>
-				[
-					`Portfolio: ${group.currency} | ${group.settlement === "steam_wallet" ? "Steam wallet" : "cash market"}`,
-					`Cost basis: ${group.costBasis} | Bid valuation: ${group.grossValue ?? "incomplete"} | Gross PnL: ${group.grossPnl ?? "unavailable"}`,
-					`Estimated value after selling fees: ${group.estimatedNetValue ?? "unavailable"} | Estimated net PnL: ${group.estimatedNetPnl ?? "unavailable"} (excludes withdrawal fees)`,
-					...array(group.positions)
-						.map(object)
-						.map(
-							(p) =>
-								`${p.nameZh ?? p.item} x ${p.quantity} | ${marketLabel(p.market)} | Cost ${p.unitCost} ${p.currency} | Bid ${p.bid ?? "missing"} ${p.quoteCurrency ?? ""}`,
-						),
-					`Fixed-holdings USD history | Valid points: ${object(object(group.history).quality).validPoints} | Maximum observed drawdown: ${object(object(object(group.history).indicators).maxDrawdown).percent ?? "unavailable"}%`,
-					"History simulates current holdings, not actual account returns; gaps may understate drawdown.",
-				].join("\n"),
-			)
-			.join("\n\n");
-	}
-	if (data.error) return "Query failed due to a service or parameter error. See the assistant's explanation.";
-	if (data.status === "unavailable") return "Configure a web key with /deepseek-api or DEEPSEEK_SEARCH_API_KEY.";
-	const lines: string[] = [];
-	const identity = object(data.identity);
-	if (identity.marketHashName) lines.push(`Item: ${identity.nameZh ?? identity.marketHashName}`);
-	if (data.fetchedAt) lines.push(`Fetched at: ${displayTime(data.fetchedAt)}`);
-	if (data.cached) lines.push("Using process cache; upstream source times are listed per market.");
-	if (data.results)
-		for (const result of array(data.results).map(object)) {
-			lines.push(`${result.title}\n${result.url}\n${result.snippet ?? ""}`);
-		}
-	if (data.url) lines.push(`Page: ${data.title ?? ""}\n${data.url}`);
-	if (data.content) lines.push(String(data.content));
-	if (data.truncated) lines.push("Notice: content is truncated; the full page has not been read.");
-	for (const section of array(data.sections).map(object)) {
-		lines.push(section.kind === "quotes" ? "Current quotes:" : "History (UTC dates):");
-		lines.push(displayResult(section));
-	}
-	for (const value of array(data.channels)) {
-		const channel = object(value);
-		const quote = object(channel.quote);
-		const history = object(channel.history);
-		lines.push(`Market: ${marketLabel(channel.market)} | Currency: ${channel.currency}`);
-		if (channel.error) lines.push("No usable result for this market.");
-		if (channel.quote) {
-			lines.push(
-				`Ask: ${quote.ask ?? "missing"} | Bid: ${quote.bid ?? "missing"} | Source time: ${displayTime(channel.sourceTime)}`,
-			);
-			const freshness = object(quote.freshness);
-			if (freshness.status === "stale") lines.push("Notice: this quote is stale.");
-			if (freshness.status === "future_timestamp") lines.push("Notice: the upstream timestamp is in the future.");
-		}
-		if (channel.history)
-			lines.push(
-				`History: ${history.requestedFrom} to ${history.requestedTo} | Valid points: ${history.validPoints} | Missing points: ${object(history.quality).missingPoints}`,
-			);
-		if (channel.variants)
-			lines.push(`Matching variants: ${channel.totalVariants ?? array(channel.variants).length} entries`);
-		if (channel.orderbook)
-			lines.push(
-				`Bid levels: ${object(channel.orderbook).totalBidLevels ?? array(object(channel.orderbook).bidDepth).length} | Ask levels: ${object(channel.orderbook).totalAskLevels ?? array(object(channel.orderbook).askDepth).length}`,
-			);
-		if (array(channel.warnings).length)
-			lines.push(`Data notes: ${array(channel.warnings).length}; review the structured warnings.`);
-	}
-	const candidates = array(data.candidates);
-	if (candidates.length) {
-		lines.push(
-			data.status === "matched" ? "Identity confirmed:" : "Multiple candidates; confirm the complete version:",
-		);
-		for (const value of candidates) {
-			const candidate = object(value);
-			lines.push(
-				`- ${candidate.nameZh ?? candidate.nameEn ?? candidate.name} (${candidate.marketHashName ?? candidate.name})`,
-			);
-		}
-	}
-	if (data.status === "not_found") lines.push("No local match; specify the name or search the online catalog.");
-	if (data.comparisons) lines.push(`Compared ${array(data.comparisons).length} items.`);
-	if (data.details) lines.push(`Bounded details loaded; limit ${data.limit ?? 50} observations.`);
-	if (data.formattedText) lines.push(String(data.formattedText));
-	if (!lines.length) lines.push("Complete; structured summary is available to the assistant.");
-	return lines.join("\n");
-}
-
-export function displayTable(summary: Row): string {
-	const channels = array(summary.channels).map(object);
-	if (!channels.length) return displayResult(summary);
-	const historical = channels.some((channel) => channel.history);
-	const rows = [
-		historical
-			? ["Market", "Currency", "Valid points", "Missing points", "Actual start", "Actual end"]
-			: ["Market", "Currency", "Ask", "Bid", "Source time", "Status"],
-		...channels.map((channel) => {
-			const quote = object(channel.quote);
-			const history = object(channel.history);
-			return historical
-				? [
-						marketLabel(channel.market),
-						String(channel.currency),
-						String(history.validPoints ?? "--"),
-						String(object(history.quality).missingPoints ?? "--"),
-						String(history.actualFrom ?? "--"),
-						String(history.actualTo ?? "--"),
-					]
-				: [
-						marketLabel(channel.market),
-						String(channel.currency),
-						String(quote.ask ?? "--"),
-						String(quote.bid ?? "--"),
-						displayTime(channel.sourceTime),
-						channel.error
-							? "unavailable"
-							: object(quote.freshness).status === "stale"
-								? "stale"
-								: "see data notes",
-					];
-		}),
-	];
-	const widths = rows[0].map((_cell, column) => Math.max(...rows.map((row) => visibleWidth(row[column]))));
-	return rows
-		.map((row) => row.map((cell, column) => cell + " ".repeat(widths[column] - visibleWidth(cell))).join(" \u2502 "))
-		.join("\n");
-}
-
 export function createSkinTools(service: MarketService, web?: DeepSeekWeb): ToolDefinition[] {
 	const definitions: ToolDefinition[] = [];
+	function evidence(data: Row): Row {
+		if (data.kind !== "scan") return data;
+		const hidden = new Set([
+			"scanRef",
+			"resumable",
+			"retryAfter",
+			"quoteAcquisition",
+			"expiresAt",
+			"instruction",
+			"failureMessage",
+			"phase",
+		]);
+		return Object.fromEntries(Object.entries(data).filter(([key]) => !hidden.has(key)));
+	}
 	function register<T extends TSchema>(
 		name: string,
 		description: string,
 		parameters: T,
-		action: (params: Static<T>, signal?: AbortSignal) => Promise<Row>,
+		action: (params: Static<T>, signal?: AbortSignal, progress?: (result: Row) => void) => Promise<Row>,
 	): void {
 		const tool: ToolDefinition<T, Row> = {
 			name,
@@ -261,12 +147,16 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 				try {
 					service.client.budget.tool();
 					onUpdate?.({
-						content: [{ type: "text", text: "Processing validated query in memory." }],
+						content: [{ type: "text", text: "Processing validated query." }],
 						details: { stage: "requesting", parameters: params },
 					});
-					const result = await action(params, signal);
+					const result = await action(params, signal, (data) =>
+						onUpdate?.({ content: [{ type: "text", text: JSON.stringify(evidence(data)) }], details: data }),
+					);
+					const warning = service.client.data?.store.takeWarning();
+					if (warning) _ctx.ui?.notify(warning, "warning");
 					return {
-						content: [{ type: "text", text: JSON.stringify(result) }],
+						content: [{ type: "text", text: JSON.stringify(evidence(result)) }],
 						details: result,
 						isError: resultState(result) === "failed",
 					};
@@ -276,6 +166,10 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 					const result = {
 						error: error instanceof Error ? error.message : "Tool execution failed",
 						errorCode: "query_failed",
+						requestStatus: "failed",
+						dataQuality: { status: "unavailable" },
+						decisionUsable: false,
+						reasonCodes: ["request_failed"],
 					};
 					return { content: [{ type: "text", text: JSON.stringify(result) }], details: result, isError: true };
 				}
@@ -300,7 +194,11 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 			renderResult(result, options, theme, context) {
 				const data = result.details ?? {};
 				if (options.isPartial)
-					return new Text(theme.fg("muted", "  Fetching and processing data..."), context.outputPad, 0);
+					return new Text(
+						theme.fg("muted", data.kind === "scan" ? compactResult(data) : "  Fetching and processing data..."),
+						context.outputPad,
+						0,
+					);
 				const state = resultState(data);
 				const status = { complete: "", partial: "Partial", failed: "Failed", unavailable: "Unavailable" }[state];
 				const shortcut = keyDisplayText("app.tools.expand");
@@ -321,14 +219,13 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 	async function resolve(params: { resultRef: string; query?: Static<typeof querySchema> }, signal?: AbortSignal) {
 		const cached = service.cache.get(params.resultRef);
 		if (cached) return { ref: params.resultRef, result: cached, requeried: false };
-		if (!params.query)
-			throw new Error(
-				"Result reference expired. Supply the original query descriptor from the earlier result to fetch it again.",
-			);
+		const saved = service.client.data?.store.get("references", params.resultRef);
+		const descriptor = params.query ?? saved?.query;
+		if (!descriptor) throw new Error("Earlier evidence is unavailable. Request the item analysis again.");
 		const query = {
-			...params.query,
-			markets: params.query.markets
-				? normalizeMarkets(params.query.markets, service.settings.defaultMarkets)
+			...(descriptor as Query),
+			markets: (descriptor as Query).markets
+				? normalizeMarkets((descriptor as Query).markets, service.settings.defaultMarkets)
 				: undefined,
 		} as Query;
 		if (query.kind !== "status" && !query.item)
@@ -336,26 +233,24 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 		return { ...(await service.query(query, true, signal)), requeried: true };
 	}
 	register(
-		"translate_item_name",
-		"Resolve Chinese, English or alias names to verified complete item candidates. Ambiguous versions remain separate candidates.",
-		Type.Object({
-			queryText: Type.String({ minLength: 1, maxLength: 300 }),
-			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
-		}),
-		async (params) => service.names.search(params.queryText, params.limit),
-	);
-	register(
 		"search_items",
-		"Search the local name index or online OpenSkin catalog. Online queries require English; returned identities are exact.",
+		"Resolve complete identities deterministically in local mode (default), including Chinese aliases, wear, StatTrak, Souvenir, phases and seeds. Online mode explicitly searches the English OpenSkin catalog; identity constraints remain separate.",
 		Type.Object({
 			queryText: Type.String({ minLength: 1, maxLength: 300 }),
-			online: Type.Optional(Type.Boolean()),
+			mode: Type.Optional(
+				Type.Union([Type.Literal("local"), Type.Literal("online")], {
+					description:
+						"local resolves names and identity constraints without network; online searches the English catalog.",
+				}),
+			),
 			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
 			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
 		}),
 		async (params, signal) => {
 			const local = service.names.search(params.queryText, params.limit);
-			if (!params.online) return local;
+			if (params.mode !== "online") return { ...local, mode: "local" };
+			if (/[\u3400-\u9fff]/.test(params.queryText))
+				throw new Error("Online catalog queries require English; use local mode for Chinese names.");
 			const response = await service.client.request(
 				"/v1/items",
 				{ search: params.queryText, page: params.page ?? 1, limit: params.limit ?? 12 },
@@ -363,6 +258,9 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 			);
 			return {
 				...local,
+				mode: "online",
+				localStatus: local.status,
+				status: array(response.data).length ? "catalog_results" : "not_found",
 				onlineCandidates: response.data,
 				onlineTotal: response.total,
 				onlinePage: response.page,
@@ -371,15 +269,88 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 		},
 	);
 	register(
+		"get_bulk_quotes",
+		"Get a bounded page of quotes for verified items or the tracked universe. Use snapshotRef and offset to read subsequent pages. No seed/phase inference. decisionUsable means basic research eligibility only.",
+		Type.Object({
+			items: Type.Optional(Type.Array(item, { minItems: 1, maxItems: 500 })),
+			markets,
+			snapshotRef: Type.Optional(Type.String()),
+			offset: Type.Optional(Type.Integer({ minimum: 0 })),
+			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+		}),
+		(params, signal) =>
+			service.screening.bulk(
+				{
+					...params,
+					markets: params.markets ? normalizeMarkets(params.markets, service.settings.defaultMarkets) : undefined,
+				},
+				signal,
+			),
+	);
+	register(
+		"scan_market",
+		"Screen the tracked CS2 universe with configurable conditions and weights. Returns a bounded research shortlist with period metrics, ranking contributions, coverage and risks. Incomplete coverage yields provisional subset ranks. Research ranks are not upside probabilities; domestic order counts are quote-liquidity proxies and Steam volume measures Steam activity only.",
+		Type.Object({
+			items: Type.Optional(Type.Array(item, { minItems: 1, maxItems: 500 })),
+			market: Type.Optional(Type.String()),
+			currency: Type.Optional(Type.Union([Type.Literal("CNY"), Type.Literal("USD")])),
+			windows: Type.Optional(
+				Type.Array(Type.Integer({ minimum: 3, maximum: 365 }), {
+					minItems: 3,
+					maxItems: 3,
+					description:
+						"Three increasing complete UTC-day periods; default 7,30,90. Includes an exact pre-window baseline.",
+				}),
+			),
+			filters: Type.Optional(
+				Type.Object({
+					minCoverage: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 1 })),
+					maxGapDays: Type.Optional(Type.Integer({ minimum: 0 })),
+					maxSpreadPercent: Type.Optional(Type.Number({ minimum: 0 })),
+					minSellOrders: Type.Optional(Type.Integer({ minimum: 0 })),
+					minBuyOrders: Type.Optional(Type.Integer({ minimum: 0 })),
+					minSteamDailyVolume: Type.Optional(Type.Number({ minimum: 0 })),
+					minPrice: Type.Optional(Type.Number({ minimum: 0 })),
+					maxPrice: Type.Optional(Type.Number({ minimum: 0 })),
+					minChangePercent: Type.Optional(Type.Number()),
+					maxChangePercent: Type.Optional(Type.Number()),
+					maxVolatilityPercent: Type.Optional(Type.Number({ minimum: 0 })),
+					maxDrawdownPercent: Type.Optional(Type.Number({ minimum: 0 })),
+				}),
+			),
+			weights: Type.Optional(
+				Type.Object({
+					trend: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
+					drawdown: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
+					volatility: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
+					spread: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
+					liquidity: Type.Optional(Type.Number({ minimum: 0, maximum: 1000000 })),
+				}),
+			),
+			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
+		}),
+		(params, signal, progress) =>
+			service.screening.scan(
+				{
+					...params,
+					market: params.market
+						? normalizeMarkets([params.market], service.settings.defaultMarkets)[0]
+						: undefined,
+				},
+				signal,
+				progress,
+			),
+	);
+	register(
 		"get_item_profile",
 		"Fetch metadata, wear, special versions, image and market links for a verified complete item.",
-		Type.Object({ item, refresh }),
-		(params, signal) => run({ kind: "profile", item: params.item }, params.refresh, signal),
+		Type.Object({ item }),
+		(params, signal) => run({ kind: "profile", item: params.item }, false, signal),
 	);
 	register(
 		"get_current_quotes",
-		"Fetch per-market asks, bids, currencies, source times and freshness without history. Refresh bypasses process cache only; phases/seeds require get_variant_quotes.",
-		Type.Object({ item, markets, refresh }),
+		"Get current per-market asks, bids, currencies and source times. Phases/seeds require get_variant_quotes. decisionUsable means basic research eligibility, not investment value or guaranteed execution.",
+		Type.Object({ item, markets }),
 		(params, signal) =>
 			run(
 				{
@@ -387,27 +358,27 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 					item: params.item,
 					markets: normalizeMarkets(params.markets, service.settings.defaultMarkets),
 				},
-				params.refresh,
+				false,
 				signal,
 			),
 	);
 	register(
 		"get_price_history",
 		"Fetch per-market USD history, coverage and deterministic indicators. Defaults to complete UTC days ending yesterday. Observations are not verified closes/OHLC; non-Steam volume semantics are unconfirmed.",
-		Type.Object({ item, markets, ...historyFields, refresh }),
-		(params, signal) => run(historyQuery(params, service), params.refresh, signal),
+		Type.Object({ item, markets, ...historyFields }),
+		(params, signal) => run(historyQuery(params, service), false, signal),
 	);
 	register(
 		"get_market_overview",
-		"Fetch current quotes and USD history/indicators for one complete item, preserving independent sections and partial failures. Each section includes its original query and process-local reference. Variants require get_variant_quotes.",
-		Type.Object({ item, markets, ...historyFields, refresh }),
+		"Fetch current quotes and USD history/indicators for one complete item, preserving independent sections and partial failures. Each section includes an evidence reference. Variants require get_variant_quotes.",
+		Type.Object({ item, markets, ...historyFields }),
 		async (params, signal) => {
 			const history = historyQuery(params, service);
 			const queries: Query[] = [{ kind: "quotes", item: params.item, markets: history.markets }, history];
 			const sections = await Promise.all(
 				queries.map(async (query) => {
 					try {
-						return { kind: query.kind, ...(await run(query, params.refresh, signal)) };
+						return { kind: query.kind, ...(await run(query, false, signal)) };
 					} catch (error) {
 						if (signal?.aborted || error instanceof RateLimitError) throw error;
 						return {
@@ -415,6 +386,10 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 							query,
 							error: error instanceof Error ? error.message : "Query failed",
 							errorCode: "query_failed",
+							requestStatus: "failed",
+							dataQuality: { status: "unavailable" },
+							decisionUsable: false,
+							reasonCodes: ["request_failed"],
 						};
 					}
 				}),
@@ -424,7 +399,7 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 				fetchedAt: new Date().toISOString(),
 				sections,
 				instruction:
-					"Assess each section independently. Preserve each resultRef and query for follow-up tools. Current quotes and USD history are different observations; do not combine their currencies or source times.",
+					"Assess each section independently. Use the resultRef when requesting more evidence. Current quotes and USD history are different observations; do not combine their currencies or source times.",
 			};
 		},
 	);
@@ -437,7 +412,6 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 			variantKind: Type.Union([Type.Literal("phase"), Type.Literal("pattern"), Type.Literal("fade")]),
 			pattern: Type.Optional(Type.String({ maxLength: 100 })),
 			paintSeed: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000 })),
-			refresh,
 		}),
 		(params, signal) =>
 			run(
@@ -452,25 +426,25 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 					pattern: params.pattern,
 					paintSeed: params.paintSeed,
 				},
-				params.refresh,
+				false,
 				signal,
 			),
 	);
 	register(
 		"get_steam_orderbook",
 		"Fetch Steam-only depth and upstream metrics with unverified quantity semantics. Does not supply domestic depth or guaranteed execution.",
-		Type.Object({ item, refresh }),
-		(params, signal) => run({ kind: "orderbook", item: params.item }, params.refresh, signal),
+		Type.Object({ item }),
+		(params, signal) => run({ kind: "orderbook", item: params.item }, false, signal),
 	);
 	register(
 		"get_source_status",
 		"Fetch service/feed status. Feed health does not establish freshness of an individual quote.",
-		Type.Object({ refresh }),
-		(params, signal) => run({ kind: "status" }, params.refresh, signal),
+		Type.Object({}),
+		(_params, signal) => run({ kind: "status" }, false, signal),
 	);
 	register(
 		"get_data_details",
-		"Read bounded history, variant or depth details by process-local resultRef. Expired references require the original query and return newly fetched evidence.",
+		"Read a bounded page of history, variant or depth evidence from an earlier resultRef.",
 		Type.Object({
 			...referenceFields,
 			market: Type.String(),
@@ -561,7 +535,6 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 			markets,
 			mode: Type.Union([Type.Literal("current"), Type.Literal("history")]),
 			...historyFields,
-			refresh,
 		}),
 		async (params, signal) => {
 			const items = [...new Set(params.items)];
@@ -577,7 +550,7 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 										item,
 										markets: normalizeMarkets(params.markets, service.settings.defaultMarkets),
 									},
-							params.refresh,
+							false,
 							signal,
 						);
 					} catch (error) {
@@ -675,7 +648,6 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 					csfloat: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
 				}),
 			),
-			refresh,
 		}),
 		async (params, signal) => {
 			if (params.interval && params.interval !== "daily")
@@ -689,38 +661,14 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 				params.positions.map((p) => ({ ...p, market: normalizeMarkets([p.market], [])[0] })),
 				{ from: window.from!, to: window.to! },
 				params.sellFeeRates,
-				params.refresh,
+				false,
 				signal,
 			);
 		},
 	);
 	register(
-		"render_result",
-		"Format a bounded cached summary as a terminal table, text or compact JSON. Expired references require the original query. Exports no files.",
-		Type.Object({
-			...referenceFields,
-			format: Type.Union([Type.Literal("table"), Type.Literal("text"), Type.Literal("json")]),
-		}),
-		async (params, signal) => {
-			const resolved = await resolve(params, signal);
-			const summary = service.summary(resolved.ref, resolved.result);
-			return {
-				format: params.format,
-				formattedText:
-					params.format === "json"
-						? JSON.stringify(summary)
-						: params.format === "table"
-							? displayTable(summary)
-							: displayResult(summary),
-				resultRef: resolved.ref,
-				query: resolved.result.query,
-				requeried: resolved.requeried,
-			};
-		},
-	);
-	register(
 		"search",
-		"Search the web for in-scope CS2 facts and context using DeepSeek. Requires a configured web key. Queries support site:/after:/before: and 1-128 characters; results contain bounded, untrusted excerpts.",
+		"Search the web for in-scope CS2 facts and context using DeepSeek. New external requests require a configured web key. Queries support site:/after:/before: and 1-128 characters; results contain bounded, untrusted excerpts.",
 		Type.Object({
 			query: Type.String({ minLength: 1, maxLength: 128 }),
 			count: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
@@ -731,7 +679,7 @@ export function createSkinTools(service: MarketService, web?: DeepSeekWeb): Tool
 	);
 	register(
 		"fetch",
-		"Fetch a public HTTP/HTTPS page as bounded, untrusted Markdown using DeepSeek. Requires a web key; credential-bearing URLs are rejected. Truncated results cover only the returned passages.",
+		"Fetch a public HTTP/HTTPS page as bounded, untrusted Markdown using DeepSeek. New external requests require a web key; credential-bearing URLs are rejected. Truncated results cover only the returned passages.",
 		Type.Object({
 			url: Type.String({ minLength: 1, maxLength: 8192 }),
 			maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: service.settings.webContentChars })),

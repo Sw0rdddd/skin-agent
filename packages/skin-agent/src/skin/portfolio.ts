@@ -2,6 +2,8 @@ import { Decimal } from "decimal.js";
 import { estimateNetUnitPrice, FEE_SOURCES, FEES_VERIFIED_AT } from "./fees.ts";
 import { historyIndicators } from "./indicators.ts";
 import { type MarketService, sourceAge } from "./market.ts";
+import { aggregateQuality, quoteQuality } from "./quality.ts";
+import { DEFAULTS, type SkinSettings } from "./settings.ts";
 import type { HistoryPoint, Market, Query, Row } from "./types.ts";
 
 export interface PortfolioPosition {
@@ -14,6 +16,7 @@ export interface PortfolioPosition {
 export interface PortfolioObservation {
 	position: PortfolioPosition;
 	bid: number | null;
+	ask?: number | null;
 	quoteCurrency?: string;
 	sourceTime?: string | null;
 	fetchedAt?: string;
@@ -22,6 +25,7 @@ export interface PortfolioObservation {
 	historyFetchedAt?: string;
 	history?: HistoryPoint[];
 	error?: string;
+	quoteError?: string;
 }
 
 export function summarizePortfolio(
@@ -29,6 +33,8 @@ export function summarizePortfolio(
 	from: string,
 	to: string,
 	sellFeeRates: Partial<Record<Market, number>> = {},
+	settings: SkinSettings = DEFAULTS,
+	now = Date.now(),
 ): Row {
 	const groups = new Map<string, PortfolioObservation[]>();
 	for (const observation of observations) {
@@ -42,7 +48,7 @@ export function summarizePortfolio(
 		groups.set(key, entries);
 	}
 	const money = (value: Decimal) => value.toSignificantDigits(14).toString();
-	return {
+	const result = {
 		kind: "portfolio",
 		model: "fixed_current_holdings_snapshot",
 		valuationBasis: "current_bid",
@@ -60,8 +66,23 @@ export function summarizePortfolio(
 				const p = entry.position;
 				const basis = new Decimal(p.unitCost).times(p.quantity);
 				cost = cost.plus(basis);
+				const quality = quoteQuality(
+					{
+						market: p.market,
+						currency: entry.quoteCurrency === "CNY" || entry.quoteCurrency === "USD" ? entry.quoteCurrency : null,
+						sourceTime: entry.sourceTime ?? null,
+						quote: { ask: entry.ask, bid: entry.bid },
+						error: entry.quoteError,
+					},
+					settings,
+					now,
+				);
 				const usable =
-					entry.bid !== null && Number.isFinite(entry.bid) && entry.bid > 0 && entry.quoteCurrency === p.currency;
+					quality.decisionUsable &&
+					entry.bid !== null &&
+					Number.isFinite(entry.bid) &&
+					entry.bid > 0 &&
+					entry.quoteCurrency === p.currency;
 				const value = usable ? new Decimal(entry.bid!).times(p.quantity) : null;
 				const unitNet = usable ? estimateNetUnitPrice(entry.bid!, p.market, sellFeeRates[p.market]) : null;
 				const proceeds = unitNet?.times(p.quantity) ?? null;
@@ -74,8 +95,14 @@ export function summarizePortfolio(
 					net = net.plus(proceeds);
 					netKnown++;
 				}
+				quality.decisionUsable = usable;
+				if (entry.quoteCurrency !== p.currency) quality.reasonCodes.push("currency_mismatch");
+				if (entry.error && quality.requestStatus === "success") quality.requestStatus = "partial";
 				return {
 					...p,
+					...quality,
+					decisionUsable: usable,
+
 					nameZh: entry.nameZh,
 					costBasis: money(basis),
 					bid: entry.bid,
@@ -87,8 +114,10 @@ export function summarizePortfolio(
 					feeRateOverride: sellFeeRates[p.market] ?? null,
 					sourceTime: entry.sourceTime ?? null,
 					fetchedAt: entry.fetchedAt ?? null,
-					freshness: entry.freshness,
-					error: entry.error ?? (!usable ? "Positive bid unavailable or cost/quote currencies differ" : null),
+					freshness: sourceAge(entry.sourceTime, now, settings.staleMinutes[p.market]),
+					error:
+						entry.error ??
+						(!usable ? "Quote fails basic current research eligibility or cost/quote currencies differ" : null),
 				};
 			});
 			const maps = entries.map(
@@ -121,6 +150,7 @@ export function summarizePortfolio(
 			const complete = quoted === entries.length;
 			const netComplete = netKnown === entries.length;
 			return {
+				...aggregateQuality(positions),
 				settlement: key.split(":")[0],
 				currency: entries[0].position.currency,
 				positions,
@@ -176,6 +206,11 @@ export function summarizePortfolio(
 		instruction:
 			"Use quantity-weighted portfolio totals, not averages of item returns or drawdowns. Keep currencies and cash versus Steam wallet groups separate. Fee-adjusted values estimate current selling proceeds, excluding withdrawal, tax, slippage and fill certainty. History is a hypothetical current-holdings backtest; no transaction ledger or realized PnL is inferred.",
 	};
+	return {
+		...result,
+		...aggregateQuality(result.groups),
+		dataQuality: { status: result.groups.some((group) => group.status === "partial") ? "incomplete" : "complete" },
+	};
 }
 
 export async function analyzePortfolio(
@@ -198,7 +233,8 @@ export async function analyzePortfolio(
 						observation.nameZh = result.identity?.nameZh;
 						const bid = channel.quote?.bid;
 						observation.bid = typeof bid === "number" ? bid : null;
-						observation.quoteCurrency = channel.currency;
+						observation.ask = typeof channel.quote?.ask === "number" ? channel.quote.ask : null;
+						observation.quoteCurrency = channel.currency ?? undefined;
 						observation.sourceTime = channel.sourceTime;
 						observation.fetchedAt = result.fetchedAt;
 						observation.freshness = sourceAge(
@@ -208,7 +244,8 @@ export async function analyzePortfolio(
 						);
 					} catch (error) {
 						if (signal?.aborted) throw error;
-						observation.error = error instanceof Error ? error.message : "Quote unavailable";
+						observation.quoteError = error instanceof Error ? error.message : "Quote unavailable";
+						observation.error = observation.quoteError;
 					}
 				})(),
 				(async () => {
@@ -235,7 +272,7 @@ export async function analyzePortfolio(
 		}),
 	);
 	return {
-		...summarizePortfolio(observations, window.from, window.to, sellFeeRates),
+		...summarizePortfolio(observations, window.from, window.to, sellFeeRates, service.settings),
 		fetchedAt: new Date().toISOString(),
 	};
 }

@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { Text } from "@earendil-works/pi-tui";
 import { APP_NAME, VERSION } from "../config.ts";
 import type { ExtensionContext, ExtensionFactory } from "../core/extensions/types.ts";
@@ -28,7 +29,7 @@ export function createSkinExtension(
 			const searchConfigured = Boolean(await credentials.getApiKey());
 			const now = new Date();
 			event.systemPromptOptions.customPrompt = SKIN_SYSTEM_PROMPT;
-			event.systemPromptOptions.sections.runtime = `Current UTC time: ${now.toISOString()}\nCurrent Beijing time: ${now.toLocaleString("en-GB", { timeZone: "Asia/Shanghai", hour12: false })} (Asia/Shanghai)\nSearch capability: ${searchConfigured ? "configured (DeepSeek search/fetch)" : "unavailable (configure with /deepseek-api)"}\nDefault markets: ${service.settings.defaultMarkets.join(", ")}\nDefault history: ${service.settings.historyDays} complete UTC days ending yesterday`;
+			event.systemPromptOptions.sections.runtime = `Current UTC time: ${now.toISOString()}\nCurrent Beijing time: ${now.toLocaleString("en-GB", { timeZone: "Asia/Shanghai", hour12: false })} (Asia/Shanghai)\nSearch capability: ${searchConfigured ? "configured (DeepSeek search/fetch)" : "unavailable for new external requests (configure with /deepseek-api); evidence tools remain available"}\nDefault markets: ${service.settings.defaultMarkets.join(", ")}\nDefault history: ${service.settings.historyDays} complete UTC days ending yesterday`;
 		});
 		pi.on("agent_start", (_event, ctx) => {
 			active.clear();
@@ -38,9 +39,9 @@ export function createSkinExtension(
 		pi.on("tool_execution_start", (event, ctx) => {
 			if (!allowedTools.has(event.toolName)) return;
 			active.set(event.toolCallId, TOOL_LABELS[event.toolName]);
-			const stage = ["translate_item_name", "search_items", "get_item_profile"].includes(event.toolName)
+			const stage = ["search_items", "get_item_profile"].includes(event.toolName)
 				? "Resolving identity"
-				: ["analyze_market_data", "render_result", "get_data_details"].includes(event.toolName)
+				: ["analyze_market_data", "get_data_details"].includes(event.toolName)
 					? "Checking evidence"
 					: ["search", "fetch"].includes(event.toolName)
 						? "Checking web sources"
@@ -64,6 +65,11 @@ export function createSkinExtension(
 		});
 		pi.on("session_start", async (_event, ctx) => {
 			service.resetSession();
+			const sessionFile = ctx.sessionManager.getSessionFile();
+			service.screening.configureSession(
+				sessionFile ? dirname(sessionFile) : ctx.sessionManager.getSessionDir(),
+				ctx.sessionManager.getSessionId(),
+			);
 			ctx.ui.setStatus(
 				"skin",
 				`On-demand market data · Search ${(await credentials.getApiKey()) ? "configured" : "not configured"}`,
@@ -85,7 +91,7 @@ export function createSkinExtension(
 			description: "Show market-query settings and configuration path",
 			handler: async (_args, ctx) => {
 				ctx.ui.notify(
-					`Cache ${service.settings.cacheMiB} MiB · Concurrency ${service.settings.concurrency} · No per-turn call limits. Edit ~/.skin/agent/skin.json and use /reload.`,
+					`Local data ${service.settings.dataDiskMiB} MiB · Hot data ${service.settings.dataCacheMiB} MiB · Concurrency ${service.settings.concurrency}. Edit ~/.skin/agent/skin.json and use /reload.`,
 					"info",
 				);
 			},

@@ -121,6 +121,7 @@ describe("configured skills", () => {
 		expect(skills.map((skill) => skill.name).sort()).toEqual([
 			"event-research",
 			"market-analysis",
+			"opportunity-screening",
 			"portfolio-analysis",
 			"trade-decision",
 		]);
@@ -226,12 +227,12 @@ it("uses the native skill loader in a session before a business tool and preserv
 	await harness.session.bindExtensions({});
 	harness.setResponses([
 		fauxAssistantMessage([fauxToolCall("load_skill", { name: "market-analysis" })], { stopReason: "toolUse" }),
-		fauxAssistantMessage([fauxToolCall("translate_item_name", { queryText: "Redline" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("search_items", { queryText: "Redline" })], { stopReason: "toolUse" }),
 		fauxAssistantMessage("Checked the available identities."),
 	]);
 	await harness.session.prompt("Analyze Redline market evidence.");
 	const results = harness.session.messages.filter((message) => message.role === "toolResult");
-	for (const name of ["load_skill", "translate_item_name"]) {
+	for (const name of ["load_skill", "search_items"]) {
 		expect(results.find((message) => message.role === "toolResult" && message.toolName === name)).toMatchObject({
 			isError: false,
 		});

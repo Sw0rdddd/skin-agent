@@ -69,7 +69,7 @@ try {
   assert.ok(commands.data.commands.some(command=>command.name==='mcp'));
   assert.ok(commands.data.commands.some(command=>command.source==='skill'));
   assert.ok(commands.data.commands.some(command=>command.source==='prompt'));
-  const shippedSkills=['market-analysis','event-research','trade-decision','portfolio-analysis'];
+  const shippedSkills=['market-analysis','event-research','trade-decision','portfolio-analysis','opportunity-screening'];
   for(const name of shippedSkills){
     const skill=commands.data.commands.find(command=>command.name===`skill:${name}`);
     assert.ok(skill,`Missing packaged skill: ${name}`);

@@ -189,7 +189,7 @@ describe("skin native agent and session integration", () => {
 		const created = await harness({ marketService });
 		created.setResponses([
 			...Array.from({ length: 14 }, () =>
-				fauxAssistantMessage([fauxToolCall("translate_item_name", { queryText: item })], {
+				fauxAssistantMessage([fauxToolCall("search_items", { queryText: item })], {
 					stopReason: "toolUse",
 				}),
 			),
