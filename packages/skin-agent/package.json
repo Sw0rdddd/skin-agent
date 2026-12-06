@@ -80,11 +80,11 @@
 		"terminal",
 		"agent"
 	],
-	"author": "Mario Zechner",
+	"author": "Sw0rdddd (based on Pi Agent by Mario Zechner)",
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/earendil-works/pi.git",
+		"url": "git+https://github.com/Sw0rdddd/skin-agent.git",
 		"directory": "packages/skin-agent"
 	},
 	"engines": {

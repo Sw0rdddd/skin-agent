@@ -55,6 +55,7 @@
 		"node": ">=22.19.0"
 	},
 	"version": "0.1.0",
+	"license": "MIT",
 	"overrides": {
 		"protobufjs": "7.6.6"
 	},

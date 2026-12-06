@@ -1,6 +1,6 @@
 # skin-agent Development Instructions
 
-skin-agent is a private Counter-Strike market assistant derived from Pi Agent. The executable and brand are `skin`. Preserve upstream licenses and pinned provenance in `UPSTREAM.json`; do not rename CS2, CSFloat, third-party packages or official URLs.
+skin-agent is a Counter-Strike market assistant derived from Pi Agent. The executable and brand are `skin`. Preserve upstream licenses and pinned provenance in `UPSTREAM.json`; do not rename CS2, CSFloat, third-party packages or official URLs.
 
 ## Project Layout
 
@@ -42,7 +42,7 @@ skin-agent is a private Counter-Strike market assistant derived from Pi Agent. T
 
 - Commit/push only when requested or included in an authorized publication task. Stage reviewed explicit paths, never `git add .` or `git add -A`.
 - Never use destructive resets, `git clean -fd`, stash, force-push, or overwrite unrelated branches/remotes. Preserve upstream provenance.
-- Publish repositories privately unless explicitly instructed otherwise. Verify visibility before and after pushing. A GitHub upload does not authorize npm publication.
+- Verify repository visibility before and after pushing when changing visibility. A GitHub upload does not authorize npm publication.
 - Exclude dependencies, generated builds, artifacts, profiles, environment files and secrets. Review staged files and lock changes before publishing.
 - Keep root `docs/` and `reference/` local. Maintained configuration guides under `packages/skin-agent/docs/` are part of the source and distribution.
 - Use concise English commit messages and retain validation hooks. Use `PI_ALLOW_LOCKFILE_CHANGE=1` only for reviewed, authorized lock changes.
